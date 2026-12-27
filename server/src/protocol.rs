@@ -14,6 +14,47 @@ pub const CREATE: u8 = 1;
 pub const ENTER: u8 = 2;
 pub const RELAY_SEND: u8 = 4;
 pub const RELAY_RECV: u8 = 5;
+pub const COMPONENT: u8 = 6;
+
+// Each immutable package has a distinct ID. The reply is a big-endian u32
+// length followed by exactly that many bytes, or one of the small error codes.
+pub const COMPONENT_UNKNOWN: u32 = 0;
+pub const COMPONENT_UNAVAILABLE: u32 = 1;
+pub const COMPONENT_BUSY: u32 = 2;
+pub const UPDATE_EMPTY: u32 = 3;
+pub const UPDATE_MANIFEST: u8 = 10;
+pub const INSTALLERS: [(u8, &str); 4] = [
+    (11, "4dm-Setup-x64.exe"),
+    (12, "4dm-Setup-x64-TLS-39.108.94.28.exe"),
+    (13, "4dm-macOS-arm64.dmg"),
+    (14, "4dm-macOS-x64.dmg"),
+];
+
+#[derive(Clone, Copy)]
+pub struct Package {
+    pub id: u8,
+    pub file: &'static str,
+    pub size: usize,
+    pub sha256: &'static str,
+}
+pub const FFMPEG_WINDOWS: Package = Package {
+    id: 1,
+    file: "ffmpeg-9.1-essentials_build.7z",
+    size: 36_671_021,
+    sha256: "835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c",
+};
+pub const FFMPEG_MAC_ARM: Package = Package {
+    id: 2,
+    file: "ffmpeg-8.1.2-2-osx-arm64",
+    size: 34_833_592,
+    sha256: "bae78d9849a6e99eadcc83872f4de68adbd149d0847290bbada612d25c12f15e",
+};
+pub const FFMPEG_MAC_INTEL: Package = Package {
+    id: 3,
+    file: "ffmpeg-8.1.2-2-osx-x64",
+    size: 42_745_472,
+    sha256: "241c8d5718ceb8b6741887cc13b70cf2b07bf5393356407c83fafe798d0b0930",
+};
 
 /// A single WebRTC wire datagram. Zero length is reserved for a keepalive.
 pub fn write_datagram(w: &mut impl Write, peer: i64, data: &[u8]) -> io::Result<()> {

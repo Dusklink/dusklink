@@ -74,6 +74,50 @@ fn connect(peers: &mut [Session]) {
 }
 
 #[test]
+fn screen_installation_is_per_viewer_and_can_change_mid_call() {
+    let mut peers = mesh(3);
+    for ready in [false, true] {
+        let status = format!(r#"{{"screen_plugin":{ready}}}"#).into_bytes();
+        peers[1].send(3, status.clone());
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            assert!(Instant::now() < deadline, "missing viewer status");
+            if let Some(Event::Media(2, 3, bytes)) = peers[0].poll() {
+                assert_eq!(bytes, status);
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        let mut voice = false;
+        let mut screens = [false; 2];
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "voice={voice}, screens={screens:?}"
+            );
+            peers[0].send(1, vec![0, 7]);
+            peers[0].send(2, vec![0, 0, 1, 9, ready as u8]);
+            thread::sleep(Duration::from_millis(20));
+            for (i, peer) in peers[1..].iter_mut().enumerate() {
+                while let Some(event) = peer.poll() {
+                    match event {
+                        Event::Media(1, 1, _) if i == 0 => voice = true,
+                        Event::Media(1, 2, frame) => {
+                            assert!(i != 0 || ready, "screen sent to viewer without plugin");
+                            screens[i] |= frame.last() == Some(&(ready as u8));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if voice && screens == [ready, true] {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
 fn leave_and_rejoin() {
     let mut peers = mesh(2);
     for p in &mut peers {
@@ -129,6 +173,58 @@ fn six_peer_mesh() {
         thread::sleep(Duration::from_millis(2));
     }
 }
+#[test]
+fn native_mic_negotiates_per_peer_and_keeps_system_audio_separate() {
+    let mut peers = mesh(3);
+    for (i, p) in peers.iter_mut().enumerate() {
+        let state = serde_json::json!({"mic":true, "opus_red": i != 2});
+        p.send(3, serde_json::to_vec(&state).unwrap());
+    }
+    let start = Instant::now();
+    let mut ready = BTreeSet::new();
+    while ready.len() < 6 {
+        for (i, p) in peers.iter_mut().enumerate() {
+            if let Some(Event::Media(peer, 3, _)) = p.poll() {
+                ready.insert((i, peer));
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(1));
+    }
+    peers[0].send(1, vec![0, 90, 91]);
+    peers[0].send(1, vec![1, 95, 96]);
+    let mut received = BTreeSet::new();
+    while received.len() < 4 {
+        for (i, p) in peers.iter_mut().enumerate().skip(1) {
+            match p.poll() {
+                Some(Event::NativeOpus {
+                    peer: 1,
+                    missing: 0,
+                    previous,
+                    packet,
+                }) if i == 1 => {
+                    assert!(previous.is_empty());
+                    assert_eq!(packet, [90, 91]);
+                    received.insert((i, 0));
+                }
+                Some(Event::Media(1, 1, packet)) => {
+                    if packet[0] == 0 {
+                        assert_eq!(i, 2);
+                        assert_eq!(packet, [0, 90, 91]);
+                    } else {
+                        assert_eq!(packet, [1, 95, 96]);
+                    }
+                    received.insert((i, packet[0]));
+                }
+                None => {}
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn screen_fragmentation_and_audio_priority() {
     let delay = Arc::new(AtomicBool::new(false));
@@ -196,21 +292,30 @@ fn sustained_load() {
             if audio < seconds * 50 && start.elapsed() >= Duration::from_millis((audio * 20) as u64)
             {
                 for p in &mut peers {
-                    // 20 ms at the desktop microphone's 64 kbps plus its tag.
-                    let mut data = vec![0; 161];
-                    data[..8].copy_from_slice(&(start.elapsed().as_micros() as u64).to_le_bytes());
-                    p.send(1, data);
                     if audio % 25 == 0 {
-                        p.send(3, vec![90; 64]);
+                        p.send(3, br#"{"mic":true,"opus_red":true}"#.to_vec());
                     }
+                    // 20 ms at the desktop microphone's 96 kbps plus its tag.
+                    let mut data = vec![0; 241];
+                    data[1..9].copy_from_slice(&(start.elapsed().as_micros() as u64).to_le_bytes());
+                    p.send(1, data);
                 }
                 audio += 1;
             }
             for (i, p) in peers.iter_mut().enumerate() {
                 while let Some(event) = p.poll() {
                     match event {
+                        Event::NativeOpus { packet, .. } => {
+                            let timestamp = u64::from_le_bytes(packet[..8].try_into().unwrap());
+                            voice += 1;
+                            voice_delays.push(
+                                (start.elapsed().as_micros() as u64).saturating_sub(timestamp),
+                            );
+                        }
                         Event::Media(_, kind, d) => {
-                            let timestamp = u64::from_le_bytes(d[..8].try_into().unwrap());
+                            let offset = usize::from(kind == 1);
+                            let timestamp =
+                                u64::from_le_bytes(d[offset..offset + 8].try_into().unwrap());
                             let delta =
                                 (start.elapsed().as_micros() as u64).saturating_sub(timestamp);
                             if kind == 2 {

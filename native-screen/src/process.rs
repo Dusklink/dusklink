@@ -82,6 +82,33 @@ pub struct Process {
     _job: OwnedHandle,
 }
 impl Process {
+    /// A raw BGRA frame is 3.5–32 MiB. Keep the decoder writing while the
+    /// reader wakes up instead of synchronizing on every small pipe buffer.
+    pub fn decoder(mut cmd: Command) -> io::Result<(Self, impl io::Read + Send + 'static)> {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Pipes::CreatePipe;
+            let (mut read, mut write) = (std::ptr::null_mut(), std::ptr::null_mut());
+            // SAFETY: CreatePipe initializes both handles on success. Each
+            // handle is moved into exactly one owner. Command duplicates the
+            // writer for the child and drops our copy on return.
+            unsafe {
+                if CreatePipe(&mut read, &mut write, null(), 1024 * 1024) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let output = std::fs::File::from_raw_handle(read);
+                cmd.stdout(OwnedHandle::from_raw_handle(write));
+                Ok((Self::start(&mut cmd)?, output))
+            }
+        }
+        #[cfg(unix)]
+        {
+            let mut worker = Self::start(&mut cmd)?;
+            let output = worker.child.stdout.take().unwrap();
+            Ok((worker, output))
+        }
+    }
+
     pub fn start(cmd: &mut Command) -> io::Result<Self> {
         #[cfg(unix)]
         return Ok(Self {

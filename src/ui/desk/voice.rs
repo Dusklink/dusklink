@@ -2,12 +2,15 @@ use super::*;
 use crate::keys::Action;
 use gpui_kit::component::slider::Slider;
 
-const PRESETS: [(&str, u32, u32); 5] = [
+const PRESETS: [(&str, u32, u32); 8] = [
     ("720p · 30", 720, 30),
     ("1080p · 60", 1080, 60),
     ("4K · 30", 2160, 30),
     ("1080p · 30", 1080, 30),
     ("720p · 60", 720, 60),
+    ("720p · 120", 720, 120),
+    ("1080p · 120", 1080, 120),
+    ("4K · 60", 2160, 60),
 ];
 
 impl Desk {
@@ -172,13 +175,13 @@ impl Desk {
     pub(super) fn share_options(&self, cx: &mut Context<Self>) -> Div {
         let changing = self.call.as_ref().is_some_and(|c| c.live.sharing);
         let mut quality = row().flex_wrap().gap(px(8.));
-        for i in [0, 4, 3, 1, 2] {
+        for i in [0, 4, 5, 2, 3, 1, 6, 7] {
             let label = PRESETS[i].0;
             let chosen = self.audio.prefs.quality == i;
             quality = quality.child(
                 button(("preset", i))
-                    .w(px(122.))
-                    .h(px(44.))
+                    .w(px(121.))
+                    .h(px(34.))
                     .bg(rgb(if chosen { 0x204236 } else { BUTTON }))
                     .child(bold(label, 13., if chosen { MINT } else { LIGHT }))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -215,8 +218,12 @@ impl Desk {
             .as_ref()
             .is_some_and(|c| c.live.allows(voice_rules::SYSTEM));
         let sys = self.system_audio && system_allowed;
+        let enabled = changing || self.picker.selected.is_some();
         col()
-            .gap(px(15.))
+            .gap(px(10.))
+            .when(!changing, |r| {
+                r.child(self.picker.view(|s| &mut s.picker, cx))
+            })
             .when(cfg!(windows), |r| {
                 r.child(quality)
                     .child(text("H.264 目标码率  ·  每位观看者", 13., LIGHT))
@@ -224,11 +231,9 @@ impl Desk {
             })
             .child(text(
                 if cfg!(target_os = "macos") {
-                    "共享主屏幕，包括通知。最高 720p / 10 FPS，不含系统声音。"
-                } else if self.call.as_ref().is_some_and(|c| c.live.supports_h264()) {
-                    "优先使用显卡编码。实际帧率取决于设备和网络。"
+                    "H.264 · 720p / 30 FPS，不含系统声音。观看需要 FFmpeg 插件。"
                 } else {
-                    "有设备不支持 H.264，将使用兼容模式（最高 720p / 10 FPS）。"
+                    "观看需要 FFmpeg 插件。实际帧率受显示器、显卡和网络影响。"
                 },
                 13.,
                 SOFT,
@@ -261,7 +266,7 @@ impl Desk {
                         })),
                 )
                 .child(text(
-                    "系统声音包含通知和通话中对方的声音，可能产生回音。",
+                    "系统声音包括其他应用、通知和通话声音，可能产生回音。",
                     13.,
                     if sys { RED } else { SOFT },
                 ))
@@ -272,22 +277,36 @@ impl Desk {
                     if changing {
                         "应用画质"
                     } else {
-                        "开始共享主屏幕"
+                        "开始共享"
                     },
                     "screen-share",
                 )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    let (_, height, fps) = PRESETS[s.audio.prefs.quality];
-                    s.command(Command::Share(
-                        height,
-                        fps,
-                        s.audio.prefs.bitrate,
-                        (!changing).then_some(s.system_audio),
-                    ));
-                    s.modal = None;
-                    s.system_audio = false;
-                    cx.notify();
-                })),
+                .when(!enabled, |b| b.opacity(0.45).cursor_default())
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(move |s, _, _, cx| {
+                        let (_, height, fps) = PRESETS[if cfg!(windows) {
+                            s.audio.prefs.quality
+                        } else {
+                            0
+                        }];
+                        s.command(Command::Share(
+                            height,
+                            fps,
+                            s.audio.prefs.bitrate,
+                            if changing {
+                                None
+                            } else {
+                                let Some(source) = s.picker.selected else {
+                                    return;
+                                };
+                                Some((source, s.system_audio && system_allowed))
+                            },
+                        ));
+                        s.modal = None;
+                        s.system_audio = false;
+                        cx.notify();
+                    }))
+                }),
             )
     }
     fn tiles(&self, c: &Call, small: bool, width: f32, cx: &mut Context<Self>) -> Div {
@@ -412,6 +431,14 @@ impl Desk {
         let p = c.live.source.and_then(|id| c.live.people.get(&id));
         let caption = p.map(|p| format!("{} 的屏幕", p.name)).unwrap_or_default();
         let codec = p.map(|p| p.codec.as_str()).unwrap_or_default();
+        if !crate::ffmpeg::ready() || codec.starts_with("JPEG") {
+            return share::viewer_prompt(caption, &self.component, Self::download_component, cx);
+        }
+        let rate = if c.live.source == Some(c.me) {
+            "编码"
+        } else {
+            "解码"
+        };
         div()
             .relative()
             .flex_1()
@@ -448,7 +475,11 @@ impl Desk {
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded_full().bg(rgb(RED)))
                     .child(bold(caption, 13., WHITE))
-                    .child(text(format!("{}   {} FPS", codec, c.live.fps), 11., LIGHT)),
+                    .child(text(
+                        format!("{codec}   {rate} {} FPS", c.live.fps),
+                        11.,
+                        LIGHT,
+                    )),
             )
             .child(
                 button("expand")

@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const PRESETS: [(&str, &str, u32, i8, &str); 6] = [
     ("原声", "mic", 0xb7a3ff, 0, "保留自然音色"),

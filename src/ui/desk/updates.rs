@@ -2,6 +2,7 @@ use super::*;
 use crate::update::{self, Release};
 
 pub(super) struct Updates {
+    generation: u64,
     auto: bool,
     busy: bool,
     last: Option<Instant>,
@@ -10,21 +11,31 @@ pub(super) struct Updates {
     status: String,
 }
 impl Updates {
+    pub(super) fn reset_source(&mut self) {
+        self.generation += 1;
+        self.busy = false;
+        self.ready = false;
+        self.last = None;
+        self.release = None;
+        self.status = "从当前 4dm 服务器获取正式版".into();
+    }
     pub(super) fn new() -> Self {
         update::cleanup();
         Self {
+            generation: 0,
             auto: settings::automatic_updates(update::installed()),
             busy: false,
             last: None,
             release: None,
             ready: false,
-            status: format!("从 {} 获取正式版", update::source()),
+            status: "从当前 4dm 服务器获取正式版".into(),
         }
     }
 }
 impl Desk {
     pub(super) fn poll_update(&mut self, cx: &mut Context<Self>) {
-        if self.updates.auto
+        if self.page == Page::Home
+            && self.updates.auto
             && !self.updates.busy
             && !self.updates.ready
             && self
@@ -43,11 +54,18 @@ impl Desk {
         self.updates.busy = true;
         self.updates.ready = false;
         self.updates.release = None;
-        self.updates.status = "正在检查更新…".into();
-        let task = cx.background_executor().spawn(async { update::check() });
+        self.updates.status = "正在从服务器检查更新…".into();
+        let client = self.client.clone();
+        let generation = self.updates.generation;
+        let task = cx
+            .background_executor()
+            .spawn(async move { update::check(&client) });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |s, cx| {
+                if s.updates.generation != generation {
+                    return;
+                }
                 s.updates.busy = false;
                 match result {
                     Ok(Some(r)) => {
@@ -58,7 +76,10 @@ impl Desk {
                         }
                     }
                     Ok(None) => s.updates.status = "没有可用的新版本".into(),
-                    Err(e) => s.updates.status = e,
+                    Err(e) => {
+                        s.updates.release = None;
+                        s.updates.status = e;
+                    }
                 }
                 cx.notify();
             });
@@ -71,13 +92,18 @@ impl Desk {
             return;
         };
         self.updates.busy = true;
-        self.updates.status = format!("正在下载并校验 {}…", r.version);
+        self.updates.status = format!("正在从服务器下载并校验 {}…", r.version);
+        let client = self.client.clone();
+        let generation = self.updates.generation;
         let task = cx
             .background_executor()
-            .spawn(async move { update::download(&r) });
+            .spawn(async move { update::download(&client, &r) });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |s, cx| {
+                if s.updates.generation != generation {
+                    return;
+                }
                 s.updates.busy = false;
                 s.updates.ready = result.is_ok();
                 match result {
@@ -90,7 +116,10 @@ impl Desk {
                         .into();
                         s.notify("新版已就绪，打开设置即可安装");
                     }
-                    Err(e) => s.updates.status = e,
+                    Err(e) => {
+                        s.updates.release = None;
+                        s.updates.status = e;
+                    }
                 }
                 cx.notify();
             });

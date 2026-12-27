@@ -1,4 +1,4 @@
-# 4dm 1.0.6 服务端与接口
+# 4dm 1.0.7 服务端与接口
 
 ## 社区身份组权限
 
@@ -32,6 +32,32 @@
 cargo build --release --locked -p fourdm-server
 ./target/release/4dm-server 127.0.0.1:47830 --db ./4dm.sqlite3
 ```
+
+### 桌面端共享插件
+
+新版桌面客户端通过当前 4dm 服务端下载 FFmpeg。先升级服务端，再升级客户端。下载与通话使用同一端口，沿用 TCP 或 TLS 配置，无需启用网页服务。升级前已安装且校验通过的插件可继续使用。
+
+服务端按需通过 HTTPS 拉取指定版本，校验大小和 SHA-256 后原子写入数据库同级的 `4dm-components/`。首次下载需要服务器能访问上游并可写入该目录。后续请求直接读取校验通过的缓存。服务端只分发文件，不执行 FFmpeg。缓存可删除后重新生成，不包含在 SQLite 备份中。Compose 默认目录为 `/data/4dm-components/`。
+
+若服务器无法联网，可将下列原始文件按表中名称放入缓存目录，确保服务端可读即可。插件版本、文件大小和 SHA-256 见 [protocol.rs](../src/protocol.rs)。
+
+| 客户端 | 包编号 | 缓存文件名 | 原始文件 |
+| --- | --- | --- | --- |
+| Windows x64 | 1 | `ffmpeg-9.1-essentials_build.7z` | [Gyan 9.1](https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z) |
+| Mac Apple 芯片 | 2 | `ffmpeg-8.1.2-2-osx-arm64` | [Shaka arm64](https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/n8.1.2-2/ffmpeg-osx-arm64) |
+| Mac Intel | 3 | `ffmpeg-8.1.2-2-osx-x64` | [Shaka x64](https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/n8.1.2-2/ffmpeg-osx-x64) |
+
+插件是公开资源，经典房间也能下载，不需要账号令牌。每台服务端最多同时处理 8 个插件或客户端更新请求，同一平台首次拉取时只发起一次下载，失败后等待 30 秒再试。客户端发送 `ECH2` 和操作字节 6，收到 `ECH2` 后发送单字节包编号。服务端返回 4 字节大端长度和原始文件。长度字段为 0、1、2 时分别表示不支持该版本、文件不可用、下载繁忙。客户端只接受内置的长度和摘要，下载失败时不会直连上游。
+
+### 桌面客户端更新
+
+新版桌面端从当前服务器获取签名清单和本机安装包。更新与 FFmpeg 共用 TCP 或 TLS 端口，不需要网页服务。客户端和服务端各自用编译时内置的 Ed25519 公钥验证清单，并核对文件大小及 SHA-256。安装程序只在用户确认后由客户端启动。旧客户端首次迁移仍需通过原渠道或手动安装。
+
+- **本地分发**。在数据库同级创建 `4dm-updates/`（Compose 默认 `/data/4dm-updates/`），将同一版本的安装包和 `4dm-updates.json` 原样放入，最后替换清单即可生效。清单存在时只读取本地文件，签名错误或文件损坏时拒绝分发。此目录独立于数据库备份，不要放入签名私钥。
+- **在线分发**。没有本地清单时，服务端按请求从项目 GitHub Releases 最新正式版获取 `4dm-updates.json`，在内存缓存 15 分钟。上游尚未发布清单时返回暂无更新。安装包按需下载到数据库同级的 `4dm-components/`，校验通过后原子替换旧缓存。同一平台的并发请求共用一次下载。客户端不会直连 GitHub 或官网。
+- **协议**。沿用插件请求的操作字节 6。编号 10 获取签名清单，11 和 12 分别获取 Windows 通用版和固定地址版，13 和 14 分别获取 Apple 芯片和 Intel 版 DMG。返回长度 3 表示暂无更新，其他错误码同插件。服务器只接受预定义编号。清单上限为 64 KiB，每个安装包上限为 256 MiB。
+
+制作更新包参见[发布签名说明](../../CONTRIBUTING.md#发布桌面更新)。只发布一个平台时，其他平台无法通过该清单升级。
 
 ### 备份与恢复
 
@@ -92,7 +118,7 @@ docker load -i 4dm-server-linux-amd64.tar.gz
 docker run -d --name fourdm --init --restart unless-stopped \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -v fourdm-data:/data -p 127.0.0.1:47830:47830 -p 127.0.0.1:8787:8787 \
-  localhost/4dm-server:1.0.6 --web 0.0.0.0:8787
+  localhost/4dm-server:1.0.7 --web 0.0.0.0:8787
 ```
 
 Compose 停服备份示例（在仓库根目录执行）。

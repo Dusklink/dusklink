@@ -2298,10 +2298,9 @@ dependencies = [
 
 [[package]]
 name = "fourdm"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
- "cpal",
  "embed-resource",
  "fourdm-audio",
  "fourdm-extensions",
@@ -2315,7 +2314,6 @@ dependencies = [
  "objc2-core-graphics",
  "raw-window-handle",
  "rcgen",
- "reqwest",
  "rust-embed",
  "rustls",
  "security-framework",
@@ -2371,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "fourdm-server"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2379,8 +2377,11 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
+ "semver",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

@@ -30,7 +30,7 @@ impl Server {
 
 pub(super) fn serve(
     socket: TcpStream,
-    social: &Social,
+    app: &Server,
     config: Arc<ServerConfig>,
     pending: Pending,
 ) -> io::Result<()> {
@@ -38,12 +38,12 @@ pub(super) fn serve(
     socket.set_read_timeout(Some(TIMEOUT))?;
     socket.set_write_timeout(Some(TIMEOUT))?;
     let conn = ServerConnection::new(config).map_err(io::Error::other)?;
-    serve_stream(StreamOwned::new(conn, socket), social, pending, false)
+    serve_stream(StreamOwned::new(conn, socket), app, pending, false)
 }
 
 pub(super) fn serve_stream(
     mut stream: StreamOwned<ServerConnection, TcpStream>,
-    social: &Social,
+    app: &Server,
     pending: Pending,
     prefixed: bool,
 ) -> io::Result<()> {
@@ -55,15 +55,19 @@ pub(super) fn serve_stream(
     stream.write_all(MAGIC)?;
     stream.flush()?;
     match header[4] {
-        RPC => {
+        RPC | COMPONENT => {
             stream.sock.set_read_timeout(Some(IDLE_LIMIT))?;
-            rpc(&mut stream, social)?;
+            if header[4] == COMPONENT {
+                app.components.send(&mut stream)?;
+            } else {
+                rpc(&mut stream, &app.social)?;
+            }
             stream.conn.send_close_notify();
             stream.flush()
         }
         RELAY_SEND | RELAY_RECV => {
             let socket = stream.sock.try_clone()?;
-            relay(stream, &socket, social, pending, header[4])
+            relay(stream, &socket, &app.social, pending, header[4])
         }
         _ => Ok(()),
     }

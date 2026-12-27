@@ -247,7 +247,7 @@ impl Sound {
         }
         sound.pitch = sound.pitch.clamp(-12, 12);
         sound.mix = sound.mix.min(100);
-        sound.quality = sound.quality.min(4);
+        sound.quality = sound.quality.min(7);
         sound.bitrate = sound.bitrate.min(2);
         sound
     }
@@ -338,7 +338,7 @@ mod tests {
     fn sound_preferences_preserve_unicode_and_bound_values() {
         let mut sound = Sound::parse(r#"{"input":"耳机","volumes":[0,155,450],"quality":999}"#);
         assert_eq!(sound.volumes, [0, 155, 200]);
-        assert_eq!(sound.quality, 4);
+        assert_eq!(sound.quality, 7);
         assert_eq!(sound.noise_mode, fourdm_audio::NoiseMode::Smart);
         assert!(!sound.effect().active());
         sound.preset = 3;

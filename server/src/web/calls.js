@@ -110,7 +110,10 @@ export function browserCall({ $, el, btn, api, notice, refresh }) {
       if (enable) {
         const stream =
           device === "screen"
-            ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+            ? await navigator.mediaDevices.getDisplayMedia({
+                video: { frameRate: { ideal: 60, max: 60 } },
+                audio: false,
+              })
             : await navigator.mediaDevices.getUserMedia(
                 kind === "audio"
                   ? {
@@ -125,6 +128,7 @@ export function browserCall({ $, el, btn, api, notice, refresh }) {
                   : { video: { width: { ideal: 960 } } },
               );
         next = stream.getTracks()[0];
+        if (device === "screen" && "contentHint" in next) next.contentHint = "motion";
         if (kind === "audio" && "contentHint" in next) next.contentHint = "speech";
         if (current !== c || (device === "screen" && c.screenBlocked)) {
           next.stop();

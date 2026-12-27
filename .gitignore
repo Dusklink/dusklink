@@ -18,3 +18,5 @@ __pycache__/
 /native-screen/vendor/ffmpeg-*.7z
 /native-screen/vendor/ffmpeg-*.tar.xz
 /native-screen/vendor/*.part
+4dm-components/
+4dm-updates/

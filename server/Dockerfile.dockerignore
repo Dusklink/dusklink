@@ -7,6 +7,7 @@
 !native-screen/Cargo.toml
 !server/Cargo.toml
 !server/src/*.rs
+!server/src/update.pub
 !server/src/schema.sql
 !server/src/social/*.rs
 !server/src/web/*

@@ -189,15 +189,11 @@ mod tests {
         assert!(matches!(next(&host), Packet(JOIN, 1, _)));
         assert!(matches!(next(&guest), Packet(JOIN, 0, _)));
         assert!(matches!(next(&guest), Packet(MIC, 0, _)));
-        let mut jpeg = vec![];
-        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-            .encode(&[110; 16 * 16 * 3], 16, 16, image::ExtendedColorType::Rgb8)
-            .unwrap();
         for (kind, data) in [
             (TEXT, "你好".as_bytes().to_vec()),
             (MIC, vec![1]),
             (AUDIO, vec![12; 640]),
-            (SCREEN, jpeg),
+            (SCREEN, vec![0, 0, 0, 1, 9, 16]),
             (STOP, vec![]),
         ] {
             guest.tx.send(Packet(kind, 3, data.clone())).unwrap();

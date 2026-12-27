@@ -2,7 +2,7 @@
 license = "MIT"
 repository = "https://github.com/lnatpunblhna/4dm"
 name = "fourdm-server"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 
 [[bin]]
@@ -10,6 +10,9 @@ name = "4dm-server"
 path = "src/main.rs"
 
 [dependencies]
+ring = "0.17"
+semver = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring","std"] }
 uuid = { version = "1", features = ["v4"] }
 rusqlite = {version="0.37",features=["bundled","backup"]}

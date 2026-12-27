@@ -5,9 +5,29 @@ param(
     [switch] $Installer,
     [switch] $WithoutFFmpeg,
     [switch] $WebOnly,
-    [string] $OutputDirectory = "dist"
+    [string] $OutputDirectory = "dist",
+    [switch] $InstallerOnly,
+    [switch] $IncludeWebZip
 )
 $ErrorActionPreference = "Stop"
+
+function New-PortableArchive([string] $Directory, [string] $Suffix, [string[]] $Files) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = Join-Path $Directory "4dm-Windows-x64$Suffix.zip"
+    $temp = "$archive.$PID.tmp"
+    $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
+    try {
+        foreach ($file in $Files) {
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, (Join-Path $Directory $file), $file, 'Fastest')
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    Move-Item -LiteralPath $temp -Destination $archive -Force
+    Write-Host "Built $archive"
+}
+
 $previous = $env:FOURDM_SERVER_ADDR
 Push-Location $PSScriptRoot
 try {
@@ -15,7 +35,13 @@ try {
     $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
     if (!$cargo) { $cargo = "$HOME\.cargo\bin\cargo.exe" }
     $buildArgs = @("build","--workspace","--locked")
-    if ($WebOnly) {
+    if ($IncludeWebZip -and ($WebOnly -or $InstallerOnly)) {
+        throw "-IncludeWebZip requires a desktop portable build."
+    }
+    if ($InstallerOnly) {
+        if ($WebOnly) { throw "-InstallerOnly requires a desktop client build." }
+        $buildArgs = @("build","-p","fourdm","--bin","4dm","--locked")
+    } elseif ($WebOnly) {
         if ($Installer) { throw "-Installer requires a desktop client build." }
         $buildArgs = @("build","-p","fourdm-server","--locked")
     }
@@ -33,7 +59,9 @@ try {
         Copy-Item -LiteralPath "$target/$profile/4dm.exe" -Destination "$OutputDirectory/4dm.exe" -Force
         $programs += "4dm.exe"
     }
-    Copy-Item -LiteralPath "$target/$profile/4dm-server.exe" -Destination "$OutputDirectory/4dmServer.exe" -Force
+    if (!$InstallerOnly) {
+        Copy-Item -LiteralPath "$target/$profile/4dm-server.exe" -Destination "$OutputDirectory/4dmServer.exe" -Force
+    }
     # Only ship the named files. An existing server may keep its database here.
     $assets = @(
         "Start-Web.cmd", "docs/images/web-chat.png", "docs/images/web-mobile.png", "docs/images/web-roles.png", "docs/images/web-login.png",
@@ -45,8 +73,11 @@ try {
         "native-audio/README.md", "extensions/README.md",
         "extensions/examples/team.json", "extensions/examples/fourdm_bot.py"
     )
+    $webAssets = @("Start-Web.cmd","LICENSE","server/docs/backend.md","docs/images/web-login.png")
     if ($WebOnly) {
-        $assets = @("Start-Web.cmd","LICENSE","server/docs/backend.md","docs/images/web-login.png")
+        $assets = $webAssets
+    } elseif ($InstallerOnly) {
+        $assets = @("LICENSE","LICENSE-LUCIDE","native-audio/LICENSE-AUDIO")
     }
     $destination = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
     foreach ($file in $assets) {
@@ -56,26 +87,14 @@ try {
     }
     # All desktop variants install the screen component on demand. Keep the
     # legacy -WithoutFFmpeg switch for callers expecting the -Lite filenames.
-    $suffix = ""
-    if ($WebOnly) {
-        $suffix = "-Web"
-    } elseif ($WithoutFFmpeg) {
-        $suffix = "-Lite"
+    if (!$WebOnly -and !$InstallerOnly) {
+        $suffix = if ($WithoutFFmpeg) { "-Lite" } else { "" }
+        New-PortableArchive $destination $suffix ($programs + $assets)
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = Join-Path $destination "4dm-Windows-x64$suffix.zip"
-    $temp = "$archive.$PID.tmp"
-    $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
-    try {
-        foreach ($file in ($programs + $assets)) {
-            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $zip, (Join-Path $destination $file), $file, 'Fastest')
-        }
-    } finally {
-        $zip.Dispose()
+    if ($WebOnly -or $IncludeWebZip) {
+        New-PortableArchive $destination "-Web" (@("4dmServer.exe") + $webAssets)
     }
-    Move-Item -LiteralPath $temp -Destination $archive -Force
-    if ($Installer) {
+    if ($Installer -or $InstallerOnly) {
         $compiler = (Get-Command makensis.exe -ErrorAction Stop).Source
         $version = ((Get-Content Cargo.toml | Select-String '^version = "([0-9.]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value)
         $defines = @("/DSOURCE=$destination", "/DVERSION=$version")
@@ -83,7 +102,6 @@ try {
         & $compiler /V2 /INPUTCHARSET UTF8 @defines "$PSScriptRoot/installer/windows.nsi"
         if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed." }
     }
-    Write-Host "Built $archive"
 } finally {
     $env:FOURDM_SERVER_ADDR = $previous
     Pop-Location

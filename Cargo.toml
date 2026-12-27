@@ -2,7 +2,7 @@
 license = "MIT"
 repository = "https://github.com/lnatpunblhna/4dm"
 name = "fourdm"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 
 [[bin]]
@@ -15,7 +15,6 @@ resolver = "3"
 exclude = ["native-rtc","native-screen","native-audio"]
 
 [dependencies]
-reqwest = {version="0.12",default-features=false,features=["blocking","rustls-tls-webpki-roots"]}
 sha2 = "0.10"
 semver = "1"
 tempfile = "3"
@@ -30,7 +29,6 @@ fourdm-audio = {path="native-audio"}
 fourdm-screen = {path="native-screen"}
 fourdm-rtc = {path="native-rtc"}
 gpui-kit = "1"
-cpal = "0.16"
 image = {version="0.25", default-features=false, features=["jpeg","png"]}
 uuid = {version="1", features=["v4"]}
 raw-window-handle = "0.6"

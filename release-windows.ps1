@@ -15,12 +15,11 @@ try {
     # The fixed client must only install updates from its own release asset.
     $preset = "39.108.94.28"
     $env:FOURDM_FIXED_SETUP = "4dm-Setup-x64-TLS-$preset.exe"
-    & .\build.ps1 -ServerAddress "tls://${preset}:47830" -Release -Installer -OutputDirectory $stage
+    & .\build.ps1 -ServerAddress "tls://${preset}:47830" -Release -InstallerOnly -OutputDirectory $stage
     Move-Item -LiteralPath "$stage/4dm-Setup-x64.exe" -Destination "$out/$env:FOURDM_FIXED_SETUP"
 
     $env:FOURDM_FIXED_SETUP = $null
-    & .\build.ps1 -ServerAddress "" -Release -Installer -OutputDirectory $stage
-    & .\build.ps1 -ServerAddress "" -Release -WebOnly -OutputDirectory $stage
+    & .\build.ps1 -ServerAddress "" -Release -Installer -IncludeWebZip -OutputDirectory $stage
     # Installed versions discover updates by this exact filename.
     Move-Item -LiteralPath "$stage/4dm-Setup-x64.exe", "$stage/4dm-Windows-x64.zip", "$stage/4dm-Windows-x64-Web.zip" -Destination $out
     $assets = Get-ChildItem -LiteralPath $out -File | Sort-Object Name

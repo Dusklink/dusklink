@@ -54,11 +54,7 @@ impl Section {
             ),
             Self::Screen => Scene::new(
                 "屏幕共享",
-                if cfg!(windows) {
-                    "管理共享屏幕所需的 FFmpeg 组件。"
-                } else {
-                    "管理主屏幕采集权限。"
-                },
+                "观看和发起共享都需要 FFmpeg 插件。",
                 "screen-share",
                 0x3252ad,
                 Art::Layers,
@@ -111,17 +107,17 @@ impl Section {
 }
 
 impl Desk {
-    #[cfg(windows)]
-    fn download_component(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn download_component(&mut self, cx: &mut Context<Self>) {
         if self.component.progress.is_some() || crate::ffmpeg::ready() {
             return;
         }
+        let client = self.client.clone();
         let progress = Arc::default();
         self.component.progress = Some(Arc::clone(&progress));
         self.component.error = None;
         let task = cx
             .background_executor()
-            .spawn(async move { crate::ffmpeg::install(&progress) });
+            .spawn(async move { crate::ffmpeg::install(&client, &progress) });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |s, cx| {
@@ -142,9 +138,10 @@ impl Desk {
                         {
                             // Never start capture or enable loopback on download completion.
                             s.system_audio = false;
+                            s.picker.refresh();
                             s.modal = Some(Dialog::Sharing);
                         } else {
-                            s.notify("FFmpeg 已就绪，可以共享屏幕");
+                            s.notify("插件已就绪，可以观看或发起共享");
                         }
                     }
                 }
@@ -508,7 +505,6 @@ impl Desk {
                     content.child(self.audio_options(compact, cx))
                 }
             }
-            #[cfg(windows)]
             Section::Screen => {
                 let downloading = self.component.progress.is_some();
                 let installed = crate::ffmpeg::ready() && !downloading;
@@ -519,12 +515,16 @@ impl Desk {
                 } else {
                     badge("未安装", ACCENT, BUTTON)
                 };
-                let description = "从 Gyan 下载，校验通过后安装到当前 Windows 用户目录。语音和聊天无需安装此组件。";
+                let description = if cfg!(windows) {
+                    "从当前 4dm 服务器下载，校验后安装到当前用户目录。语音和聊天无需插件。"
+                } else {
+                    "从当前 4dm 服务器下载并校验。发起共享时请允许 4dm 录制屏幕，观看无需录屏权限。"
+                };
                 content
                     .child(
                         row()
                             .gap(px(10.))
-                            .child(bold("FFmpeg 9.1", 17., WHITE))
+                            .child(bold(crate::ffmpeg::NAME, 17., WHITE))
                             .child(fill())
                             .child(status),
                     )
@@ -614,19 +614,6 @@ impl Desk {
                         })),
                     )
                 }),
-            #[cfg(target_os = "macos")]
-            Section::Screen => content
-                .child(bold("系统屏幕录制权限", 16., WHITE))
-                .child(text(
-                    "首次共享时请允许 4dm 录制屏幕。可在系统设置的「隐私与安全性」中修改权限。",
-                    14.,
-                    LIGHT,
-                ))
-                .child(text(
-                    "主屏幕通过兼容模式共享，最高 720p / 10 FPS，不含系统声音。",
-                    14.,
-                    SOFT,
-                )),
             Section::Plugins => content
                 .child(bold("聊天命令", 14., WHITE))
                 .child(
@@ -691,14 +678,14 @@ impl Desk {
             );
         if !simple {
             let (lead, sub) = match self.section {
-                #[cfg(windows)]
-                Section::Screen if crate::ffmpeg::ready() => {
-                    ("共享组件已就绪", "在通话中点击「共享屏幕」选择画质。")
-                }
-                #[cfg(target_os = "macos")]
-                Section::Screen => ("系统屏幕采集", "在通话中点「共享屏幕」并确认后开始。"),
-                #[cfg(windows)]
-                Section::Screen => ("共享前需要安装组件", "安装完成后，由你确认何时开始共享。"),
+                Section::Screen if crate::ffmpeg::ready() => (
+                    "共享组件已就绪",
+                    "在通话中点击「共享屏幕」选择窗口或显示器。",
+                ),
+                Section::Screen => (
+                    "需要共享插件",
+                    "安装后自动接收共享画面，发起共享仍需本人确认。",
+                ),
                 #[cfg(windows)]
                 Section::Game => (
                     "桌面浮窗",

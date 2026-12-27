@@ -1,5 +1,7 @@
 //! 4dm's native voice engine. The wire format is one raw 20 ms Opus packet,
 //! 48 kHz mono. The caller owns signaling and the transport.
+mod classic;
+pub use classic::ClassicAudio;
 mod denoise;
 mod effects;
 mod playout;
@@ -302,6 +304,7 @@ fn active(pcm: &[f32]) -> bool {
 
 struct Voice {
     encoder: OpusEncoder,
+    pcm: Option<Resample>,
     apm: AudioProcessing,
     denoiser: Denoiser,
     flags: u8,
@@ -317,11 +320,12 @@ impl Voice {
         // waveform without the VoIP preset's extra high-pass filter.
         let mut encoder = OpusEncoder::new(SampleRate::Hz48000, Channels::Mono, Application::Audio)
             .map_err(|e| e.to_string())?;
-        encoder.set_bitrate(Bitrate::BitsPerSecond(NonZeroU32::new(64_000).unwrap()));
+        encoder.set_bitrate(Bitrate::BitsPerSecond(NonZeroU32::new(96_000).unwrap()));
         encoder.set_signal(Signal::Voice);
-        encoder.set_complexity(9).map_err(|e| e.to_string())?;
+        encoder.set_complexity(10).map_err(|e| e.to_string())?;
         Ok(Self {
             encoder,
+            pcm: None,
             apm: processor(config(flags)),
             denoiser: Denoiser::new(flags),
             flags,
@@ -379,6 +383,12 @@ impl Voice {
         for x in &mut self.packet {
             *x = limit(*x * gain);
         }
+        if let Some(resample) = &mut self.pcm {
+            return Some((
+                classic::encode(resample, &self.packet),
+                active(&self.packet),
+            ));
+        }
         let mut encoded = [0; MAX_PACKET];
         let n = self
             .encoder
@@ -388,11 +398,60 @@ impl Voice {
     }
 }
 
+enum Timing<'a> {
+    Plain,
+    Rtp(u64, u64),
+    Native { missing: u8, previous: &'a [u8] },
+}
+
 struct Decoder {
     opus: OpusDecoder,
     expected_rtp: Option<(u64, u64)>,
 }
 impl Decoder {
+    fn native(
+        &mut self,
+        packet: &[u8],
+        missing: u8,
+        previous: &[u8],
+        pcm: &mut [f32; MAX_DECODED + 2 * SAMPLES],
+    ) -> Option<(usize, usize)> {
+        // Sequenced desktop mic packets are always 20 ms. Never let a
+        // malformed duration expand a repair or advance the decoder first.
+        if self.opus.nb_samples(packet).ok()? != SAMPLES {
+            return None;
+        }
+        self.expected_rtp = None;
+        let gap = match missing {
+            1 | 2 => missing as usize,
+            _ => 0,
+        };
+        let backup = gap > 0
+            && previous.len() <= MAX_PACKET
+            && self.opus.nb_samples(previous).ok() == Some(SAMPLES);
+        let mut repaired = 0;
+        if backup {
+            if gap == 2 {
+                repaired = self.opus.decode_fec(previous, SAMPLES, pcm).unwrap_or(0);
+            }
+            repaired += self
+                .opus
+                .decode(previous, SAMPLES, &mut pcm[repaired..])
+                .unwrap_or(0);
+        }
+        if repaired < gap * SAMPLES {
+            repaired += self
+                .opus
+                .decode_fec(packet, gap * SAMPLES - repaired, &mut pcm[repaired..])
+                .unwrap_or(0);
+        }
+        let n = self
+            .opus
+            .decode(packet, SAMPLES, &mut pcm[repaired..])
+            .ok()?;
+        Some((repaired, repaired + n))
+    }
+
     // Only repair short, confirmed sequence gaps. Timestamp jumps by
     // themselves are normal when a browser mutes or uses DTX.
     fn decode(
@@ -671,6 +730,7 @@ macro_rules! stream {
 }
 
 pub struct Audio {
+    classic: Option<Arc<classic::Sink>>,
     mic: Option<Microphone>,
     system: Option<Loopback>,
     speaker: Option<Endpoint>,
@@ -710,6 +770,7 @@ impl Audio {
         }));
         let (errors, events) = mpsc::sync_channel(8);
         Self {
+            classic: None,
             mic: None,
             system: None,
             speaker: None,
@@ -903,6 +964,7 @@ impl Audio {
         let effect = self.effect.clone();
         let gain = self.gain.clone();
         let played = self.played.clone();
+        let classic = self.classic.as_ref().map(Arc::downgrade);
         played.lock().unwrap().reference.clear();
         std::thread::Builder::new()
             .name("4dm-opus".into())
@@ -915,6 +977,9 @@ impl Audio {
                         return;
                     }
                 };
+                if classic.is_some() {
+                    dsp.pcm = Some(Resample::new(RATE, classic::PCM_RATE));
+                }
                 if ready.send(Ok(())).is_err() {
                     return;
                 }
@@ -922,10 +987,24 @@ impl Audio {
                     let (render, output_ms) = played.lock().unwrap().render_reference();
                     dsp.effect = Effect::unpack(effect.load(Ordering::Relaxed));
                     let delay = output_ms + capture_ms + when.elapsed().as_millis() as i32;
-                    if let Some((packet, speaking)) =
+                    let Some((packet, speaking)) =
                         dsp.process(&block, &render, delay, flags.load(Ordering::Relaxed))
-                        && let Err(mpsc::TrySendError::Disconnected(_)) =
-                            encoded.try_send((packet, speaking, when))
+                    else {
+                        continue;
+                    };
+                    if let Some(sink) = &classic {
+                        // A muted or replaced microphone cannot drain its
+                        // queued audio into a new room.
+                        let Some(sink) = sink.upgrade() else { break };
+                        if when.elapsed() > Duration::from_millis(120) {
+                            continue;
+                        }
+                        if speaking {
+                            sink.speaking.store(true, Ordering::Relaxed);
+                        }
+                        (sink.send)(packet);
+                    } else if let Err(mpsc::TrySendError::Disconnected(_)) =
+                        encoded.try_send((packet, speaking, when))
                     {
                         break;
                     }
@@ -1068,15 +1147,20 @@ impl Audio {
     }
 
     pub fn receive(&mut self, peer: i64, opus: &[u8]) -> bool {
-        self.receive_packet(peer, opus, None)
+        self.receive_packet(peer, opus, Timing::Plain)
     }
 
     /// Browser microphone with extended RTP sequence and 48 kHz timestamp.
     pub fn receive_rtp(&mut self, peer: i64, sequence: u64, timestamp: u64, opus: &[u8]) -> bool {
-        self.receive_packet(peer, opus, Some((sequence, timestamp)))
+        self.receive_packet(peer, opus, Timing::Rtp(sequence, timestamp))
     }
 
-    fn receive_packet(&mut self, peer: i64, opus: &[u8], rtp: Option<(u64, u64)>) -> bool {
+    /// Ordered desktop microphone with at most two missing 20 ms frames.
+    pub fn receive_native(&mut self, peer: i64, opus: &[u8], missing: u8, previous: &[u8]) -> bool {
+        self.receive_packet(peer, opus, Timing::Native { missing, previous })
+    }
+
+    fn receive_packet(&mut self, peer: i64, opus: &[u8], timing: Timing<'_>) -> bool {
         if opus.is_empty() || opus.len() > MAX_PACKET {
             return false;
         }
@@ -1095,7 +1179,14 @@ impl Audio {
         // At 48 kHz the maximum 120 ms packet contains 5760 mono samples.
         let mut pcm = [0.; MAX_DECODED + 2 * SAMPLES];
         let decoder = self.decoders.get_mut(&peer).unwrap();
-        let Some((repaired, end)) = decoder.decode(opus, rtp, &mut pcm) else {
+        let decoded = match timing {
+            Timing::Plain => decoder.decode(opus, None, &mut pcm),
+            Timing::Rtp(seq, time) => decoder.decode(opus, Some((seq, time)), &mut pcm),
+            Timing::Native { missing, previous } => {
+                decoder.native(opus, missing, previous, &mut pcm)
+            }
+        };
+        let Some((repaired, end)) = decoded else {
             return false;
         };
         if !self.deaf && self.speaker.is_some() {
@@ -1315,6 +1406,53 @@ mod tests {
         }
         assert!(audio.decoders.is_empty());
     }
+    #[test]
+    fn native_recovery_matches_lossless_decode_and_bounds_concealment() {
+        let mut voice = Voice::new(0, Arc::new(AtomicU8::new(100))).unwrap();
+        let packets: Vec<_> = (0..48)
+            .filter_map(|b| {
+                voice
+                    .process(&tone(b * BLOCK, 280.), &[0.; BLOCK], 0, 0)
+                    .map(|p| p.0)
+            })
+            .collect();
+        let new_decoder = || Decoder {
+            opus: OpusDecoder::new(SampleRate::Hz48000, Channels::Mono).unwrap(),
+            expected_rtp: None,
+        };
+        let mut reference = new_decoder();
+        let mut recovered = new_decoder();
+        let mut pcm = [0.; MAX_DECODED + 2 * SAMPLES];
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        for (i, packet) in packets.iter().enumerate() {
+            let (_, end) = reference.decode(packet, None, &mut pcm).unwrap();
+            expected.extend_from_slice(&pcm[..end]);
+            if i % 4 == 1 {
+                continue;
+            }
+            let gap = u8::from(i % 4 == 2);
+            let previous = if gap == 1 { &packets[i - 1][..] } else { &[] };
+            let (repaired, end) = recovered.native(packet, gap, previous, &mut pcm).unwrap();
+            assert_eq!(repaired, gap as usize * SAMPLES);
+            actual.extend_from_slice(&pcm[..end]);
+        }
+        assert_eq!(actual, expected);
+        for (gap, backup, count) in [
+            (1, &[][..], 1),
+            (2, &packets[0][..], 2),
+            (1, &[255][..], 1),
+            (255, &[][..], 0),
+        ] {
+            let (repaired, end) = recovered
+                .native(&packets[1], gap, backup, &mut pcm)
+                .unwrap();
+            assert_eq!(repaired, count * SAMPLES);
+            assert_eq!(end, repaired + SAMPLES);
+            assert!(pcm[..end].iter().all(|x| x.is_finite()));
+        }
+    }
+
     #[test]
     fn repairs_short_rtp_loss_but_not_mute_or_long_gaps() {
         let mut encoder =

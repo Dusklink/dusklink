@@ -1,4 +1,5 @@
 pub(crate) mod close;
+pub(crate) mod share;
 use super::*;
 use gpui_kit::{
     component::{Icon, input::Input},
@@ -287,7 +288,11 @@ impl ClassicRoom {
                             button("profile-mic")
                                 .size(px(31.))
                                 .child(icon(
-                                    if self.mic.is_some() { "mic" } else { "mic-off" },
+                                    if self.audio.mic_enabled() {
+                                        "mic"
+                                    } else {
+                                        "mic-off"
+                                    },
                                     18.,
                                     LIGHT,
                                 ))
@@ -302,10 +307,8 @@ impl ClassicRoom {
     fn source_id(&self) -> Option<usize> {
         if self.capture.is_some() {
             Some(self.me)
-        } else if let Some((id, _)) = &self.frame {
-            Some(*id)
         } else {
-            None
+            self.screen_source
         }
     }
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -398,6 +401,14 @@ impl ClassicRoom {
                 .child(bold("语音通话中", 21., WHITE))
                 .child(text("打开麦克风说话，或与大家共享屏幕", 14., SOFT));
         };
+        if !ffmpeg::ready() || self.legacy_screen {
+            return share::viewer_prompt(
+                format!("{} 的屏幕", self.name(source)),
+                &self.component,
+                Self::download_component,
+                cx,
+            );
+        }
         let frame = self.frame.as_ref().map(|f| f.1.clone());
         let label = if self.capture.is_some() && self.room.is_none() {
             "本机预览".into()
@@ -507,14 +518,14 @@ impl ClassicRoom {
         tiles
     }
     fn mic_action(&mut self) {
-        if self.mic.is_none() {
+        if !self.audio.mic_enabled() {
             self.popup = Some(Popup::Mic);
         } else {
             self.toggle_mic();
         }
     }
     fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let muted = self.mic.is_none();
+        let muted = !self.audio.mic_enabled();
         let sharing = self.capture.is_some();
         let mut controls = row()
             .justify_center()
@@ -580,11 +591,12 @@ impl ClassicRoom {
                             "sound" => {
                                 if s.deaf {
                                     s.open_speakers();
-                                    s.note("已恢复声音");
+                                    if !s.deaf {
+                                        s.note("已恢复声音");
+                                    }
                                 } else {
                                     s.deaf = true;
-                                    s.speaker = None;
-                                    s.mixer = Default::default();
+                                    let _ = s.audio.output(false);
                                     s.note("已关闭房间声音");
                                 }
                             }
@@ -593,6 +605,9 @@ impl ClassicRoom {
                                     s.stop_share(win);
                                 } else {
                                     s.popup = Some(Popup::Share);
+                                    if ffmpeg::ready() {
+                                        s.picker.refresh();
+                                    }
                                 }
                             }
                             "emoji" => s.popup = Some(Popup::Emoji),
@@ -697,6 +712,38 @@ impl ClassicRoom {
                 ),
             )
     }
+    fn download_component(&mut self, cx: &mut Context<Self>) {
+        if self.component.progress.is_some() || ffmpeg::ready() {
+            return;
+        }
+        let client = crate::client::Client {
+            addr: self.endpoint.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let progress = Arc::default();
+        self.component.progress = Some(Arc::clone(&progress));
+        self.component.error = None;
+        let task = cx
+            .background_executor()
+            .spawn(async move { ffmpeg::install(&client, &progress) });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |s, cx| {
+                s.component.progress = None;
+                s.component.error = result.err();
+                if ffmpeg::ready() && s.popup == Some(Popup::Share) {
+                    if s.screen_source.is_some() {
+                        s.popup = None;
+                    } else {
+                        s.picker.refresh();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
     fn dialog(&self, p: Popup, cx: &mut Context<Self>) -> Div {
         let (title, description, action) = match p {
             Popup::Invite => (
@@ -704,23 +751,22 @@ impl ClassicRoom {
                 "朋友连接到同一台服务器后，在大厅粘贴邀请码即可加入。仅与信任的人分享邀请码。",
                 "复制邀请码",
             ),
-            #[cfg(windows)]
             Popup::Share if !ffmpeg::ready() => (
                 "屏幕共享设置",
-                "共享前需要安装 FFmpeg 9.1。下载并校验后，请再次确认共享。",
+                "从当前 4dm 服务器下载 FFmpeg 插件，安装后即可观看或发起共享。",
                 "下载组件",
             ),
             Popup::Share => {
                 if self.room.is_some() {
                     (
-                        "共享主屏幕",
-                        "房间中的所有人都能看到整个主屏幕，包括通知。共享不包含系统声音。",
+                        "选择共享内容",
+                        "已安装 FFmpeg 插件的成员可观看画面，不含系统声音。",
                         "开始共享",
                     )
                 } else {
                     (
-                        "预览主屏幕",
-                        "演示模式仅在本机显示整个主屏幕。要让朋友看到画面，请返回大厅创建或加入房间。",
+                        "选择预览内容",
+                        "仅在本机预览，不会发送给其他人。",
                         "开始预览",
                     )
                 }
@@ -769,7 +815,6 @@ impl ClassicRoom {
                 r.child(text(description, 14., LIGHT))
             });
         match p {
-            #[cfg(windows)]
             Popup::Share if !ffmpeg::ready() => {
                 card = card
                     .when_some(self.component.error.clone(), |c, e| {
@@ -778,25 +823,7 @@ impl ClassicRoom {
                     .child(
                         solid("classic-ffmpeg", self.component.label(), "download").on_click(
                             cx.listener(|s, _, _, cx| {
-                                if s.component.progress.is_some() || ffmpeg::ready() {
-                                    return;
-                                }
-                                let progress = Arc::default();
-                                s.component.progress = Some(Arc::clone(&progress));
-                                s.component.error = None;
-                                let task = cx
-                                    .background_executor()
-                                    .spawn(async move { ffmpeg::install(&progress) });
-                                cx.spawn(async move |weak, cx| {
-                                    let result = task.await;
-                                    let _ = weak.update(cx, |s, cx| {
-                                        s.component.progress = None;
-                                        s.component.error = result.err();
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
-                                cx.notify();
+                                s.download_component(cx);
                             }),
                         ),
                     );
@@ -823,6 +850,16 @@ impl ClassicRoom {
                 card = card.child(emojis);
             }
             _ => {
+                if p == Popup::Share {
+                    card = card.child(self.picker.view(|s| &mut s.picker, cx));
+                    if self.picker.selected.is_none() {
+                        card = card.child(
+                            solid("pending-share", action, "screen-share")
+                                .opacity(0.45)
+                                .cursor_default(),
+                        );
+                    }
+                }
                 if p == Popup::Invite
                     && let Some(r) = &self.room
                 {
@@ -841,53 +878,60 @@ impl ClassicRoom {
                             ),
                     );
                 }
-                card = card.child(
-                    solid(
-                        "confirm",
-                        action,
-                        match p {
-                            Popup::Invite => "copy",
-                            Popup::Share => "screen-share",
-                            Popup::Mic => "mic",
-                            _ => "phone-off",
-                        },
-                    )
-                    .on_click(cx.listener(move |s, _, win, cx| {
-                        s.popup = None;
-                        match p {
-                            Popup::Invite => {
-                                if let Some(r) = &s.room {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        r.invite.clone(),
-                                    ));
-                                    s.note("邀请码已复制");
+                if p != Popup::Share || self.picker.selected.is_some() {
+                    card = card.child(
+                        solid(
+                            "confirm",
+                            action,
+                            match p {
+                                Popup::Invite => "copy",
+                                Popup::Share => "screen-share",
+                                Popup::Mic => "mic",
+                                _ => "phone-off",
+                            },
+                        )
+                        .on_click(cx.listener(move |s, _, win, cx| {
+                            s.popup = None;
+                            match p {
+                                Popup::Invite => {
+                                    if let Some(r) = &s.room {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            r.invite.clone(),
+                                        ));
+                                        s.note("邀请码已复制");
+                                    }
                                 }
-                            }
-                            Popup::Mic => s.toggle_mic(),
-                            Popup::Share => {
-                                #[cfg(windows)]
-                                if !ffmpeg::ready() {
-                                    s.popup = Some(Popup::Share);
-                                    cx.notify();
-                                    return;
+                                Popup::Mic => s.toggle_mic(),
+                                Popup::Share => {
+                                    if !ffmpeg::ready() {
+                                        s.popup = Some(Popup::Share);
+                                        cx.notify();
+                                        return;
+                                    }
+                                    if s.screen_source.is_some() && s.room.is_some() {
+                                        s.note("已有成员在共享屏幕，请等对方结束共享");
+                                    } else {
+                                        s.clear_frame(win);
+                                        if let Some(source) = s.picker.selected {
+                                            match fourdm_screen::Capture::share(source, 720, 30, 1)
+                                            {
+                                                Ok(capture) => s.capture = Some(capture),
+                                                Err(e) => s.note(e),
+                                            }
+                                        }
+                                    }
                                 }
-                                if s.frame.is_some() && s.room.is_some() {
-                                    s.note("已有成员在共享屏幕，请等对方结束共享");
-                                } else {
+                                Popup::Leave => {
                                     s.clear_frame(win);
-                                    s.capture = Some(media::Capture::start());
+                                    s.reset();
+                                    s.input.update(cx, |v, cx| v.set_value("", win, cx));
                                 }
+                                _ => (),
                             }
-                            Popup::Leave => {
-                                s.clear_frame(win);
-                                s.reset();
-                                s.input.update(cx, |v, cx| v.set_value("", win, cx));
-                            }
-                            _ => (),
-                        }
-                        cx.notify();
-                    })),
-                );
+                            cx.notify();
+                        })),
+                    );
+                }
             }
         }
         col()

@@ -1,9 +1,9 @@
 //! Native call orchestration. Keep network round trips off the media and UI threads.
 use crate::settings::{Sound, Voice};
-use crate::{Picture, client::Client, picture};
+use crate::{Picture, client::Client, picture_bgra};
 use fourdm_audio::Audio;
 use fourdm_rtc::{Event, Session};
-use fourdm_screen::{Capture, Decoder};
+use fourdm_screen::{Capture, Decoder, Source};
 use fourdm_server::social::voice_rules;
 use serde_json::{Value as V, json};
 use std::{
@@ -37,7 +37,6 @@ pub struct Person {
     pub sharing: bool,
     pub codec: String,
     pub height: u32,
-    h264: Option<bool>,
 }
 #[derive(Default, Clone, PartialEq)]
 pub struct Live {
@@ -56,15 +55,11 @@ impl Live {
     pub fn allows(&self, feature: i64) -> bool {
         self.restrictions & feature == 0
     }
-
-    pub fn supports_h264(&self) -> bool {
-        self.ready && self.people.values().all(|p| p.h264 != Some(false))
-    }
 }
 pub enum Command {
     Mic(bool),
     Deaf(bool),
-    Share(u32, u32, usize, Option<bool>),
+    Share(u32, u32, usize, Option<(Source, bool)>),
     Stop,
     Configure(Sound),
     ReopenDevice(bool),
@@ -152,7 +147,7 @@ impl Call {
         &mut self,
         frame: &mut Option<Picture>,
         win: &mut gpui_kit::Window,
-    ) -> (bool, Option<String>, bool) {
+    ) -> (bool, Option<String>, bool, bool) {
         let mut mic_failed = false;
         let mut note = None;
         let mut dirty = false;
@@ -186,7 +181,9 @@ impl Call {
                 Err(_) => break,
             }
         }
-        if let Some((source, f)) = self.latest.lock().unwrap().take()
+        let state_changed = dirty;
+        let next = self.latest.lock().unwrap().take();
+        if let Some((source, f)) = next
             && self.live.source == Some(source)
         {
             if let Some(old) = frame.replace(f) {
@@ -194,7 +191,7 @@ impl Call {
             }
             dirty = true;
         }
-        (dirty || note.is_some(), note, mic_failed)
+        (dirty || note.is_some(), note, mic_failed, state_changed)
     }
     pub fn active(&self) -> bool {
         !self.finished
@@ -328,13 +325,6 @@ impl Job {
         let mut last_publish = Instant::now();
         let mut stamp = Instant::now();
         let mut frames = 0;
-        #[cfg(windows)]
-        let mut installed = crate::ffmpeg::ready();
-        #[cfg(target_os = "macos")]
-        let h264 = false;
-        #[cfg(windows)]
-        let mut h264 = installed && !cfg!(test) && fourdm_screen::h264_available();
-
         let mut previous = Vec::new();
         while !self.stop.load(Ordering::Acquire) {
             while let Ok(result) = roster.try_recv() {
@@ -391,7 +381,6 @@ impl Job {
                         Person {
                             name: v["name"].as_str().unwrap_or_default().into(),
                             connected: true,
-                            h264: Some(h264),
                             ..Person::default()
                         },
                     );
@@ -448,14 +437,7 @@ impl Job {
                     }
                 }
             }
-            #[cfg(windows)]
-            if !installed && crate::ffmpeg::ready() {
-                installed = true;
-                h264 = fourdm_screen::h264_available();
-                if let Some(me) = current.people.get_mut(&self.me) {
-                    me.h264 = Some(h264);
-                }
-            }
+            let installed = crate::ffmpeg::ready();
             for command in self.rx.try_iter() {
                 if !current.ready && !matches!(command, Command::Configure(_)) {
                     self.note("请等待语音频道连接成功");
@@ -516,33 +498,32 @@ impl Job {
                             a.peer_volume(id, level);
                         }
                     }
-                    Command::Share(h, fps, tier, system) => {
+                    Command::Share(h, fps, tier, start) => {
                         if !current.allows(voice_rules::SCREEN) {
                             self.note("此频道已禁用屏幕共享");
                             continue;
                         }
-                        #[cfg(windows)]
-                        if !crate::ffmpeg::ready() {
+                        if !installed {
                             self.note("请先在设置的「屏幕共享」中下载 FFmpeg");
                             continue;
                         }
                         // A quality change cannot start a new capture or change loopback.
-                        if system.is_none() && capture.is_none() {
-                            continue;
-                        }
-                        if system.is_some() && (capture.is_some() || current.source.is_some()) {
-                            self.note("已有成员在共享屏幕");
-                            continue;
-                        }
-                        match if current.supports_h264() {
-                            Capture::with_bitrate(h, fps, tier)
-                        } else {
-                            Capture::fallback()
-                        } {
+                        let (source, system) = match start {
+                            Some(_) if capture.is_some() || current.source.is_some() => {
+                                self.note("已有成员在共享屏幕");
+                                continue;
+                            }
+                            Some(request) => request,
+                            None => {
+                                let Some(active) = &capture else { continue };
+                                (active.source(), false)
+                            }
+                        };
+                        match Capture::share(source, h, fps, tier) {
                             Ok(c) => {
                                 height = h;
                                 capture = Some(c);
-                                if system == Some(true)
+                                if system
                                     && current.allows(voice_rules::SYSTEM)
                                     && let Some(a) = &mut audio
                                 {
@@ -592,16 +573,36 @@ impl Job {
                         if let Some(p) = current.people.get_mut(&id) {
                             p.connected = on;
                             if !on {
+                                speak.remove(&id);
                                 if let Some(a) = &mut audio {
+                                    a.remove(id);
                                     a.remove(-id);
+                                    if let Some(&level) = voice.peers.get(&id) {
+                                        a.peer_volume(id, level);
+                                    }
                                 }
                                 p.sharing = false;
                                 p.mic = false;
-                                p.h264 = None;
                             }
                         }
 
                         last_state = Instant::now() - Duration::from_secs(2);
+                    }
+                    Event::NativeOpus {
+                        peer,
+                        missing,
+                        previous,
+                        packet,
+                    } => {
+                        if current
+                            .people
+                            .get(&peer)
+                            .is_some_and(|p| !p.web && p.connected)
+                            && let Some(a) = &mut audio
+                            && a.receive_native(peer, &packet, missing, &previous)
+                        {
+                            speak.insert(peer, Instant::now());
+                        }
                     }
                     Event::BrowserOpus {
                         peer,
@@ -635,7 +636,7 @@ impl Job {
                                 }
                             }
                             SCREEN => {
-                                if p.sharing {
+                                if installed && p.sharing && fourdm_screen::is_h264(&bytes) {
                                     remote_frames.push((id, bytes));
                                 }
                             }
@@ -653,7 +654,6 @@ impl Job {
                                     }
                                     p.sharing = v["share"] == true
                                         && current.restrictions & voice_rules::SCREEN == 0;
-                                    p.h264 = v["h264"].as_bool();
                                     p.codec = v["codec"]
                                         .as_str()
                                         .unwrap_or("")
@@ -676,13 +676,6 @@ impl Job {
             {
                 capture = None;
                 self.note("另一位成员已开始共享");
-            }
-            if capture.is_some()
-                && current.encoder.starts_with("H.264")
-                && current.people.values().any(|p| p.h264 == Some(false))
-            {
-                capture = Capture::fallback().map_err(|e| self.note(e)).ok();
-                self.note("有成员缺少 H.264 解码器，已切换兼容模式");
             }
             let mut local_frames = vec![];
             if let Some(c) = &mut capture {
@@ -721,12 +714,14 @@ impl Job {
                 me.mic = current.mic;
                 me.sharing = current.sharing;
                 me.codec = current.encoder.clone();
-                me.height = if current.encoder.contains("JPEG") {
-                    720
-                } else {
-                    height
-                };
-                let status=json!({"mic":me.mic,"share":me.sharing,"height":me.height,"codec":me.codec,"h264":h264}).to_string().into_bytes();
+                me.height = height;
+                // Legacy senders switch the entire call to JPEG on h264=false.
+                // Only advertise a positive capability to those versions.
+                let status = json!({"mic":me.mic, "opus_red":true, "share":me.sharing,
+                    "height":me.height, "codec":me.codec, "screen_plugin":installed,
+                    "h264":installed.then_some(true)})
+                .to_string()
+                .into_bytes();
                 if status != previous || last_state.elapsed().as_millis() > 800 {
                     rtc.send(STATE, status.clone());
                     previous = status;
@@ -741,7 +736,11 @@ impl Job {
                 .iter()
                 .find(|(_, p)| p.sharing)
                 .map(|(id, _)| *id);
-            let source = current.source.unwrap_or_default();
+            // Keep the share visible in the UI while waiting for installation.
+            let source = current
+                .source
+                .filter(|id| installed && !current.people[id].codec.starts_with("JPEG"))
+                .unwrap_or_default();
             let resolution = if expanded {
                 current
                     .people
@@ -756,9 +755,10 @@ impl Job {
                 decode_key = (source, resolution);
                 frames = 0;
                 current.fps = 0;
+                stamp = Instant::now();
                 last_video = Instant::now();
                 decoder = if source > 0 {
-                    Decoder::with_height(resolution)
+                    Decoder::for_display(resolution)
                         .map_err(|e| self.note(e))
                         .ok()
                 } else {
@@ -779,17 +779,18 @@ impl Job {
                     && let Some(d) = &mut decoder
                 {
                     d.push(bytes);
-                    frames += 1;
                 }
             }
             if let Some(d) = &mut decoder {
                 match d.poll() {
                     Ok(Some(image)) => {
                         last_video = Instant::now();
-                        if self.latest.lock().unwrap().is_none() {
-                            let f = picture(image::DynamicImage::ImageRgba8(image));
-                            *self.latest.lock().unwrap() = Some((source, f));
+                        if source != self.me {
+                            frames += 1;
                         }
+                        let frame = picture_bgra(image);
+                        let old = self.latest.lock().unwrap().replace((source, frame));
+                        drop(old);
                     }
                     Ok(None) => (),
                     Err(e) => {
@@ -804,7 +805,7 @@ impl Job {
                 decode_key = (0, 0);
             }
             if stamp.elapsed().as_secs() >= 1 {
-                current.fps = frames;
+                current.fps = (frames as f32 / stamp.elapsed().as_secs_f32()).round() as u32;
                 frames = 0;
                 stamp = Instant::now();
             }
@@ -840,8 +841,8 @@ mod tests {
         }
     }
 
-    /// A native peer publishes a synthetic JPEG. Exercise the actual server,
-    /// signaling thread, WebRTC connection, decoder and GPUI frame handoff.
+    /// Exercise signaling with or without a plugin. With a verified plugin,
+    /// also check H.264 decoding and the GPUI handoff using synthetic video.
     #[test]
     fn native_call_receives_screen_and_observes_leave() {
         call_screen(false, false)
@@ -931,6 +932,8 @@ mod tests {
             .as_i64()
             .unwrap();
         capture.store(interrupt, Ordering::Release);
+        crate::ffmpeg::init();
+        let installed = crate::ffmpeg::ready();
         let call = Call::start(
             alice.clone(),
             group,
@@ -963,13 +966,9 @@ mod tests {
                 |_| {},
             )
         });
-        let mut jpeg = vec![];
-        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-            .encode_image(&image::RgbImage::new(160, 90))
-            .unwrap();
-        let status = json!({"share":true,"codec":"JPEG","mic":false,"h264":false})
-            .to_string()
-            .into_bytes();
+        let mut video = installed.then(|| crate::ffmpeg::screen_fixture("black"));
+        let mut announced = false;
+        let mut after_outage = false;
         let timeout = Instant::now() + Duration::from_secs(15);
         let mut connected = false;
         let mut interrupted = false;
@@ -985,7 +984,7 @@ mod tests {
                 .unwrap();
         };
         loop {
-            assert!(Instant::now() < timeout, "no decoded screen frame");
+            assert!(Instant::now() < timeout, "screen share did not arrive");
             for msg in roster.try_iter() {
                 let msg = msg.unwrap();
                 if msg["peers"]
@@ -1008,8 +1007,16 @@ mod tests {
                 }
             }
             if connected {
-                peer.send(STATE, status.clone());
-                peer.send(SCREEN, jpeg.clone());
+                let height = if interrupted { 1080 } else { 720 };
+                peer.send(
+                    STATE,
+                    json!({"share":true,"codec":"H.264","height":height,"mic":false,"h264":true})
+                        .to_string()
+                        .into_bytes(),
+                );
+                if let Some(bytes) = &video {
+                    peer.send(SCREEN, bytes.clone());
+                }
             }
             for event in call.events.try_iter() {
                 match event {
@@ -1023,24 +1030,33 @@ mod tests {
                             set_rules(0);
                         }
                     }
-                    Update::Live(state) if restriction_seen && state.source == Some(b) => {
-                        restriction_lifted = true;
+                    Update::Live(state) if state.source == Some(b) => {
+                        announced = true;
+                        after_outage = state.people[&b].height == 1080;
+                        restriction_lifted = restriction_seen;
                     }
                     _ => {}
                 }
             }
             let frame = call.latest.lock().unwrap().take();
-            if let Some((id, image)) = frame {
-                assert_eq!(id, b);
+            if !installed {
+                assert!(frame.is_none());
+            }
+            if announced && (!installed || frame.is_some()) {
+                let white = frame.is_some_and(|(id, image)| {
+                    assert_eq!(id, b);
+                    image.as_bytes(0).unwrap()[0] > 200
+                });
                 // Keep publishing while the channel forbids screen sharing.
                 if !secure && !restriction_lifted {
                     if !restriction_requested {
                         restriction_requested = true;
                         set_rules(voice_rules::SCREEN);
                     }
+                    thread::sleep(Duration::from_millis(40));
                     continue;
                 }
-                if !interrupt || (restored && image.size(0).width.0 == 320) {
+                if !interrupt || (restored && after_outage && (!installed || white)) {
                     break;
                 }
                 if !interrupted {
@@ -1052,11 +1068,8 @@ mod tests {
                     }
                     thread::sleep(Duration::from_millis(1100));
                     offline.store(false, Ordering::Release);
-                    // A new frame size rules out a buffered pre-outage frame.
-                    jpeg.clear();
-                    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-                        .encode_image(&image::RgbImage::new(320, 180))
-                        .unwrap();
+                    // White rules out a buffered pre-outage frame.
+                    video = installed.then(|| crate::ffmpeg::screen_fixture("white"));
                 }
             }
             thread::sleep(Duration::from_millis(40));

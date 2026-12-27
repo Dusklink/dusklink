@@ -62,7 +62,7 @@ async fn dispatch(
 ) -> io::Result<()> {
     let local = stream.local_addr()?;
     stream.set_nodelay(true)?;
-    if let Some(config) = app.tls {
+    if let Some(config) = app.tls.clone() {
         let tls = timeout(
             TIMEOUT,
             tokio_rustls::TlsAcceptor::from(config).accept(stream),
@@ -77,7 +77,7 @@ async fn dispatch(
             thread::Builder::new().spawn(move || {
                 let _ = secure::serve_stream(
                     rustls::StreamOwned::new(conn, socket),
-                    &app.social,
+                    &app,
                     pending,
                     true,
                 );
@@ -88,7 +88,7 @@ async fn dispatch(
     {
         let socket = stream.into_std()?;
         thread::Builder::new().spawn(move || {
-            let _ = serve(socket, &app.rooms, &app.social, pending, true);
+            let _ = serve(socket, &app, pending, true);
             app.rooms
                 .lock()
                 .unwrap()

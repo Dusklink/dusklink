@@ -1,40 +1,18 @@
-//! Update source is fixed at build time. A chat server cannot supply a URL,
-//! version, CA, installer path or command line.
-use reqwest::{StatusCode, blocking::Client, redirect::Policy};
+//! The chat endpoint transports signed metadata and installer bytes only.
+use crate::client::Client;
+pub use fourdm_server::updates::Release;
+use fourdm_server::{
+    protocol::*,
+    updates::{MAX_MANIFEST, authenticate},
+};
 use semver::Version;
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-const WEBSITE: &str = "https://lnatpunblhna.github.io/4dm";
-const FROM_SITE: bool = cfg!(windows) && crate::settings::FIXED;
-
-pub fn source() -> &'static str {
-    if FROM_SITE { "4dm 官网" } else { "GitHub" }
-}
-
-fn manifest_url(site: bool) -> String {
-    if site {
-        format!("{WEBSITE}/updates/latest.json")
-    } else {
-        "https://api.github.com/repos/lnatpunblhna/4dm/releases/latest".into()
-    }
-}
-
-fn installer_url(site: bool, version: &Version) -> String {
-    // Never take an installer URL from the manifest or a chat server.
-    let base = if site {
-        format!("{WEBSITE}/downloads")
-    } else {
-        "https://github.com/lnatpunblhna/4dm/releases/download".into()
-    };
-    format!("{base}/v{version}/{SETUP}")
-}
 #[cfg(target_os = "macos")]
 const SETUP: &str = if cfg!(target_arch = "aarch64") {
     "4dm-macOS-arm64.dmg"
@@ -46,116 +24,36 @@ const SETUP: &str = match crate::settings::FIXED_SETUP {
     Some(name) => name,
     None => "4dm-Setup-x64.exe",
 };
-const MAX_SIZE: u64 = 256 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Clone, Debug)]
-pub struct Release {
-    pub version: Version,
-    size: u64,
-    digest: String,
-}
-impl Release {
-    fn parse(data: &Value, current: &Version) -> Result<Option<Self>> {
-        if data["draft"] != false || data["prerelease"] != false {
-            return Err("不是正式发行版".into());
-        }
-        let tag = data["tag_name"]
-            .as_str()
-            .and_then(|t| t.strip_prefix('v'))
-            .ok_or("缺少版本号")?;
-        let version = Version::parse(tag).map_err(|_| "无效版本号")?;
-        if !version.pre.is_empty() || !version.build.is_empty() || &version <= current {
-            return Ok(None);
-        }
-        let asset = data["assets"]
-            .as_array()
-            .and_then(|a| {
-                a.iter()
-                    .find(|i| i["name"] == SETUP && i["state"] == "uploaded")
-            })
-            .ok_or("新版尚未上传当前平台的安装包")?;
-        let size = asset["size"]
-            .as_u64()
-            .filter(|n| (1..=MAX_SIZE).contains(n))
-            .ok_or("安装包大小异常")?;
-        let digest = asset["digest"]
-            .as_str()
-            .and_then(|d| d.strip_prefix("sha256:"))
-            .filter(|d| d.len() == 64 && d.bytes().all(|c| c.is_ascii_hexdigit()))
-            .ok_or("缺少有效 SHA-256 校验值")?
-            .to_ascii_lowercase();
-        Ok(Some(Self {
-            version,
-            size,
-            digest,
-        }))
+fn response_error(code: u32) -> String {
+    match code {
+        COMPONENT_UNKNOWN => "服务器不支持客户端更新，请升级 4dm 服务端",
+        COMPONENT_UNAVAILABLE => "服务器暂时无法提供更新，请稍后重试或联系管理员",
+        COMPONENT_BUSY => "服务器下载人数较多，请稍后重试",
+        _ => "更新内容已变化或大小异常，请重新检查更新",
     }
-    fn verify(&self, mut input: impl Read, mut output: impl Write) -> Result<()> {
-        let mut buf = [0u8; 65536];
-        let mut count = 0;
-        let mut hash = Sha256::new();
-        loop {
-            let n = input.read(&mut buf).map_err(|_| "读取安装包失败")?;
-            if n == 0 {
-                break;
-            }
-            count += n as u64;
-            if count > self.size {
-                return Err("安装包超出声明大小".into());
-            }
-            hash.update(&buf[..n]);
-            output.write_all(&buf[..n]).map_err(|_| "写入安装包失败")?;
-        }
-        if count != self.size || format!("{:x}", hash.finalize()) != self.digest {
-            return Err("安装包校验失败，已停止更新".into());
-        }
-        Ok(())
-    }
-}
-fn client() -> Result<Client> {
-    Client::builder()
-        .user_agent(concat!("4dm/", env!("CARGO_PKG_VERSION")))
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(8))
-        .redirect(Policy::custom(|attempt| {
-            if !FROM_SITE
-                && attempt.previous().len() < 5
-                && matches!(
-                    attempt.url().host_str(),
-                    Some(
-                        "github.com"
-                            | "release-assets.githubusercontent.com"
-                            | "objects.githubusercontent.com"
-                    )
-                )
-                && attempt.url().scheme() == "https"
-            {
-                attempt.follow()
-            } else {
-                attempt.error("unsupported redirect")
-            }
-        }))
-        .build()
-        .map_err(|_| "无法初始化更新连接".into())
+    .into()
 }
 fn current() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).unwrap()
 }
-pub fn check() -> Result<Option<Release>> {
-    let response = client()?
-        .get(manifest_url(FROM_SITE))
-        .timeout(Duration::from_secs(18))
-        .send()
-        .map_err(|_| format!("无法连接 {}，请稍后重试", source()))?;
-    if !FROM_SITE && response.status() == StatusCode::NOT_FOUND {
+pub fn check(client: &Client) -> Result<Option<Release>> {
+    check_from(client, &current())
+}
+fn check_from(client: &Client, current: &Version) -> Result<Option<Release>> {
+    let (length, mut stream) = client.component(UPDATE_MANIFEST, Duration::from_secs(30))?;
+    if length == UPDATE_EMPTY {
         return Ok(None);
     }
-    if !response.status().is_success() {
-        return Err(format!("更新检查失败 · {}", response.status()));
+    if !(4..=MAX_MANIFEST).contains(&u64::from(length)) {
+        return Err(response_error(length));
     }
-    let data = serde_json::from_reader(response.take(1024 * 1024)).map_err(|_| "发行信息无效")?;
-    Release::parse(&data, &current())
+    let mut bytes = vec![0; length as usize];
+    stream
+        .read_exact(&mut bytes)
+        .map_err(|_| "更新清单下载不完整")?;
+    Release::parse(&authenticate(&bytes)?, current, SETUP)
 }
 fn local() -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -180,20 +78,25 @@ fn path(release: &Release) -> Result<PathBuf> {
 fn verified(release: &Release, file: &Path) -> bool {
     fs::File::open(file).is_ok_and(|input| release.verify(input, std::io::sink()).is_ok())
 }
-pub fn download(release: &Release) -> Result<()> {
-    let dest = path(release)?;
-    if verified(release, &dest) {
+pub fn download(client: &Client, release: &Release) -> Result<()> {
+    download_to(client, release, &path(release)?)
+}
+fn download_to(client: &Client, release: &Release, dest: &Path) -> Result<()> {
+    if verified(release, dest) {
         return Ok(());
     }
-    let response = client()?
-        .get(installer_url(FROM_SITE, &release.version))
-        .timeout(Duration::from_secs(300))
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| "下载安装包失败，请重试")?;
-    fs::create_dir_all(directory()?).map_err(|_| "创建更新目录失败")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(directory()?).map_err(|_| "创建临时文件失败")?;
-    release.verify(response, &mut tmp)?;
+    let &(id, _) = INSTALLERS
+        .iter()
+        .find(|(_, name)| *name == SETUP)
+        .ok_or("当前安装包没有对应的服务器更新通道")?;
+    let (length, stream) = client.component(id, Duration::from_secs(340))?;
+    if u64::from(length) != release.size {
+        return Err(response_error(length));
+    }
+    let dir = dest.parent().ok_or("无效的更新目录")?;
+    fs::create_dir_all(dir).map_err(|_| "创建更新目录失败")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "创建临时文件失败")?;
+    release.verify(stream.take(release.size), &mut tmp)?;
     tmp.persist(dest).map_err(|_| "保存安装包失败")?;
     Ok(())
 }
@@ -232,23 +135,13 @@ pub fn cleanup() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    #[test]
-    fn fixed_updates_stay_on_the_website() {
-        let version = Version::new(1, 0, 6);
-        assert_eq!(manifest_url(true), format!("{WEBSITE}/updates/latest.json"));
-        assert_eq!(
-            installer_url(true, &version),
-            format!("{WEBSITE}/downloads/v1.0.6/{SETUP}")
-        );
-        assert!(manifest_url(false).starts_with("https://api.github.com/"));
-        assert!(installer_url(false, &version).starts_with("https://github.com/"));
-        #[cfg(windows)]
-        assert_eq!(FROM_SITE, crate::settings::FIXED_SETUP.is_some());
-    }
+    use fourdm_server::updates::{MANIFEST, MAX_SIZE};
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
     fn sample() -> Value {
         json!({"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[
-            {"name":SETUP,"state":"uploaded","size":3,"digest":format!("sha256:{:x}",Sha256::digest(b"abc"))}
+            {"name":SETUP,"state":"uploaded","size":4,"digest":format!("sha256:{:x}",Sha256::digest(b"abcd"))}
         ]})
     }
     #[test]
@@ -256,13 +149,13 @@ mod tests {
         let version = Version::new(0, 8, 0);
         let mut r = sample();
         assert!(
-            Release::parse(&r, &Version::new(0, 9, 0))
+            Release::parse(&r, &Version::new(0, 9, 0), SETUP)
                 .unwrap()
                 .is_none()
         );
         for tag in ["v0.7.9", "v0.9.0-rc.1", "v1.0.0+custom"] {
             r["tag_name"] = json!(tag);
-            assert!(Release::parse(&r, &version).unwrap().is_none());
+            assert!(Release::parse(&r, &version, SETUP).unwrap().is_none());
         }
         for (key, value) in [
             ("size", json!(MAX_SIZE + 1)),
@@ -271,21 +164,118 @@ mod tests {
         ] {
             let mut r = sample();
             r["assets"][0][key] = value;
-            assert!(Release::parse(&r, &version).is_err());
+            assert!(Release::parse(&r, &version, SETUP).is_err());
         }
     }
     #[test]
     fn checks_size_and_digest_before_install() {
-        let r = Release::parse(&sample(), &Version::new(0, 8, 0))
+        let r = Release::parse(&sample(), &Version::new(0, 8, 0), SETUP)
             .unwrap()
             .unwrap();
-        for bytes in [b"abd".as_slice(), b"ab", b"abcd"] {
+        for bytes in [b"abce".as_slice(), b"ab", b"abcde"] {
             assert!(r.verify(bytes, std::io::sink()).is_err());
         }
         let mut file = tempfile::NamedTempFile::new().unwrap();
-        r.verify(b"abc".as_slice(), &mut file).unwrap();
+        r.verify(b"abcd".as_slice(), &mut file).unwrap();
         assert!(verified(&r, file.path()));
         file.write_all(b"x").unwrap();
         assert!(!verified(&r, file.path()));
+    }
+
+    #[test]
+    fn no_external_fallback_for_missing_or_unsigned_updates() {
+        for tls in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("4dm-updates");
+            fs::create_dir(&root).unwrap();
+            fs::write(root.join(MANIFEST), sample().to_string()).unwrap();
+            let server = fourdm_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
+            let client = crate::client::local_server(server, tls);
+            assert!(check(&client).unwrap_err().contains("暂时无法提供更新"));
+        }
+    }
+
+    #[test]
+    fn client_rejects_unsigned_manifest_and_incomplete_installers() {
+        fn response(id: u8, length: u32, data: Vec<u8>) -> Client {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            std::thread::spawn(move || {
+                let mut stream = listener.accept().unwrap().0;
+                let mut header = [0; 5];
+                stream.read_exact(&mut header).unwrap();
+                assert_eq!(&header[..4], MAGIC);
+                assert_eq!(header[4], COMPONENT);
+                stream.write_all(MAGIC).unwrap();
+                let mut request = [0];
+                stream.read_exact(&mut request).unwrap();
+                assert_eq!(request[0], id);
+                stream.write_all(&length.to_be_bytes()).unwrap();
+                stream.write_all(&data).unwrap();
+            });
+            Client {
+                addr,
+                ..Default::default()
+            }
+        }
+        let bytes = serde_json::to_vec(&sample()).unwrap();
+        assert!(check(&response(UPDATE_MANIFEST, bytes.len() as u32, bytes)).is_err());
+        assert!(
+            check(&response(UPDATE_MANIFEST, UPDATE_EMPTY, vec![]))
+                .unwrap()
+                .is_none()
+        );
+        for code in [COMPONENT_UNKNOWN, COMPONENT_BUSY, u32::MAX] {
+            assert!(check(&response(UPDATE_MANIFEST, code, vec![])).is_err());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(SETUP);
+        fs::write(&dest, b"old").unwrap();
+        let release = Release::parse(&sample(), &Version::new(0, 8, 0), SETUP)
+            .unwrap()
+            .unwrap();
+        let id = INSTALLERS
+            .iter()
+            .find(|(_, name)| *name == SETUP)
+            .unwrap()
+            .0;
+        for (length, data) in [(4, b"abc".as_slice()), (4, b"abce"), (5, b"")] {
+            assert!(download_to(&response(id, length, data.to_vec()), &release, &dest).is_err());
+            assert_eq!(fs::read(&dest).unwrap(), b"old");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        download_to(&response(id, 4, b"abcd".to_vec()), &release, &dest).unwrap();
+        assert!(verified(&release, &dest));
+    }
+
+    #[test]
+    #[ignore = "requires FOURDM_TEST_UPDATES with a signed manifest and matching installer"]
+    fn signed_update_over_tcp_and_tls() {
+        let source = PathBuf::from(env::var_os("FOURDM_TEST_UPDATES").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("4dm-updates");
+        fs::create_dir(&root).unwrap();
+        for file in [MANIFEST, SETUP] {
+            fs::copy(source.join(file), root.join(file)).unwrap();
+        }
+        let server = fourdm_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
+        for tls in [false, true] {
+            let client = || crate::client::local_server(server.clone(), tls);
+            let release = check_from(&client(), &Version::new(0, 0, 0))
+                .unwrap()
+                .unwrap();
+            assert!(check_from(&client(), &release.version).unwrap().is_none());
+            let dest = dir.path().join(format!("{tls}-{SETUP}"));
+            download_to(&client(), &release, &dest).unwrap();
+            assert!(verified(&release, &dest));
+            download_to(&Client::default(), &release, &dest).unwrap();
+        }
+        fs::write(root.join(SETUP), b"corrupt").unwrap();
+        let client = crate::client::local_server(server.clone(), false);
+        let release = check_from(&client, &Version::new(0, 0, 0))
+            .unwrap()
+            .unwrap();
+        let client = crate::client::local_server(server, false);
+        assert!(download_to(&client, &release, &dir.path().join("broken")).is_err());
     }
 }

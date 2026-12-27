@@ -4,6 +4,89 @@ use std::collections::VecDeque;
 const RESERVE: usize = 2 * BLOCK; // 20 ms
 const MAX_QUEUE: usize = 10 * BLOCK;
 const FADE: usize = BLOCK / 5; // 2 ms
+const BRIDGE: usize = BLOCK * 3 / 2; // At most 15 ms of voiced continuation.
+
+// For late packets (not confirmed loss), use the last pitch cycle only
+// when it closely matches the preceding waveform. All storage is allocated
+// before the audio callback, and we search just once per underrun.
+struct History {
+    ring: Box<[f32; SAMPLES]>,
+    next: usize,
+    valid: usize,
+    period: usize,
+}
+
+impl History {
+    fn new() -> Self {
+        Self {
+            ring: Box::new([0.; SAMPLES]),
+            next: 0,
+            valid: 0,
+            period: 0,
+        }
+    }
+
+    fn push(&mut self, x: f32) {
+        self.ring[self.next] = x;
+        self.next = (self.next + 1) % SAMPLES;
+        self.valid = (self.valid + 1).min(SAMPLES);
+    }
+
+    fn back(&self, age: usize) -> f32 {
+        self.ring[(self.next + SAMPLES - age) % SAMPLES]
+    }
+
+    fn predict(&mut self) {
+        self.period = 0;
+        if self.valid < SAMPLES {
+            return;
+        }
+        // Search 75–500 Hz using 6 ms of recent audio. Reject quiet
+        // input, DC and unvoiced noise rather than creating a buzz.
+        const N: usize = 288;
+        let mean = (1..=N).map(|i| self.back(i)).sum::<f32>() / N as f32;
+        let energy = (1..=N).map(|i| (self.back(i) - mean).powi(2)).sum::<f32>();
+        if energy < N as f32 * 0.003f32.powi(2) {
+            return;
+        }
+        let error = |lag: usize, step| {
+            (1..=N)
+                .step_by(step)
+                .map(|i| (self.back(i) - self.back(i + lag)).powi(2))
+                .sum::<f32>()
+        };
+        let mut best = f32::INFINITY;
+        let mut period = 0;
+        for lag in (96..=640).step_by(4) {
+            let diff = error(lag, 4);
+            if diff < best {
+                best = diff;
+                period = lag;
+            }
+        }
+        if best > energy * 0.05 {
+            return;
+        }
+        best = energy * 0.12;
+        let mut matched = 0;
+        for lag in period.saturating_sub(3).max(96)..=(period + 3).min(640) {
+            let diff = error(lag, 1);
+            if diff < best {
+                best = diff;
+                matched = lag;
+            }
+        }
+        self.period = matched;
+    }
+
+    fn continuation(&self, offset: usize) -> f32 {
+        if offset >= BRIDGE || self.period == 0 {
+            return 0.;
+        }
+        let gain = (BRIDGE - offset).min(BLOCK) as f32 / BLOCK as f32;
+        self.back(self.period - offset % self.period) * gain
+    }
+}
 
 // Leave normal speech untouched. Round loud peaks gradually toward full
 // scale instead of flattening every sample above it to the same value.
@@ -26,6 +109,9 @@ pub(super) struct Track {
     last: f32,
     fade_in: usize,
     fade_from: f32,
+    history: History,
+    resume: usize,
+    hold: usize,
 }
 
 impl Track {
@@ -40,6 +126,9 @@ impl Track {
             last: 0.,
             fade_in: 0,
             fade_from: 0.,
+            history: History::new(),
+            resume: 0,
+            hold: 0,
         }
     }
 
@@ -47,18 +136,27 @@ impl Track {
         if self.missing >= MAX_QUEUE {
             // A new talk spurt after a mute gets its own startup reserve.
             self.wait = RESERVE;
+            self.hold = 0;
             self.window = 0;
             self.low_water = usize::MAX;
         }
         if self.missing != 0 {
+            self.resume = self.missing;
+            self.history.valid = 0;
             self.fade_in = FADE;
             self.fade_from = self.last;
             self.missing = 0;
         }
         // Use the minimum depth *before* arrivals, so transient bursts and
         // different Opus frame sizes don't look like sustained clock drift.
+        // Keep the acquired reserve through recurring near-underruns.
+        // A stable network can start repaying it after three seconds.
+        if self.wait == 0 && self.samples.len() < BLOCK / 2 {
+            self.hold = 3 * RATE as usize;
+        }
         self.low_water = self.low_water.min(self.samples.len());
         self.window += pcm.len();
+        self.hold = self.hold.saturating_sub(pcm.len());
         self.samples.extend(pcm);
         if self.samples.len() > MAX_QUEUE.max(RESERVE + pcm.len()) {
             self.skip(self.samples.len() - RESERVE - pcm.len());
@@ -68,7 +166,9 @@ impl Track {
         } else if self.window >= RATE as usize {
             // Reclaim at most 5 ms per second once the network settles.
             let extra = self.low_water.saturating_sub(RESERVE);
-            self.skip(extra.min(BLOCK / 2));
+            if self.hold == 0 {
+                self.skip(extra.min(BLOCK / 2));
+            }
             self.window = 0;
             self.low_water = usize::MAX;
         }
@@ -97,12 +197,24 @@ impl Track {
         }
         if let Some(mut x) = self.samples.pop_front() {
             if self.fade_in > 0 {
-                x += (self.fade_from - x) * (self.fade_in as f32 / FADE as f32);
+                let from = if self.history.period != 0 {
+                    self.history.continuation(self.resume + FADE - self.fade_in)
+                } else {
+                    self.fade_from
+                };
+                x += (from - x) * (self.fade_in as f32 / FADE as f32);
                 self.fade_in -= 1;
+            } else {
+                self.history.push(x);
             }
             self.last = x;
         } else {
-            if self.missing < FADE {
+            if self.missing == 0 {
+                self.history.predict();
+            }
+            if self.history.period != 0 {
+                self.last = self.history.continuation(self.missing);
+            } else if self.missing < FADE {
                 self.last -= self.last / (FADE - self.missing) as f32;
             }
             self.missing = (self.missing + 1).min(MAX_QUEUE);
@@ -196,6 +308,69 @@ mod tests {
                 .take(MAX_DECODED)
                 .all(|&x| x == 0.5)
         );
+    }
+
+    #[test]
+    fn late_voiced_packet_bridges_briefly_but_never_loops_on_mute() {
+        let mut track = Track::new(1.);
+        let wave = |i: usize| 0.2 * (i as f32 * std::f32::consts::TAU / 192.).sin();
+        let pcm = std::array::from_fn::<_, SAMPLES, _>(wave);
+        track.enqueue(&pcm);
+        for _ in 0..RESERVE + SAMPLES {
+            track.next();
+        }
+        let mut power = 0.;
+        for i in 0..BLOCK {
+            let x = track.next();
+            if i < BLOCK / 2 {
+                assert!((x - wave(i)).abs() < 0.0001);
+            }
+            power += x * x;
+        }
+        assert!(power / BLOCK as f32 > 0.012);
+        for _ in BLOCK..BRIDGE {
+            track.next();
+        }
+        assert!((0..MAX_QUEUE).all(|_| track.next() == 0.));
+    }
+
+    #[test]
+    fn jitter_reserve_survives_recurring_stalls_then_decays() {
+        let mut track = Track::new(1.);
+        let mut silence = 0;
+        let mut sent = 0;
+        // 35 ms TCP stalls every 1.5 s. Each stalled packet arrives
+        // in order with the next packet, then normal pacing resumes.
+        for tick in 0..(600 * SAMPLES) {
+            while sent < 600 {
+                let n = sent % 75;
+                let delay = match n {
+                    20 => 35 * 48,
+                    21 => 15 * 48,
+                    _ => 0,
+                };
+                if sent * SAMPLES + delay > tick {
+                    break;
+                }
+                track.enqueue(&[0.5; SAMPLES]);
+                sent += 1;
+            }
+            if track.next() == 0. && tick >= RESERVE {
+                silence += 1;
+            }
+        }
+        println!(
+            "Recurring 35 ms stalls: {:.2} ms silent",
+            silence as f32 / 48.
+        );
+        assert!(silence < 15 * 48);
+        for _ in 0..400 {
+            track.enqueue(&[0.5; SAMPLES]);
+            for _ in 0..SAMPLES {
+                track.next();
+            }
+        }
+        assert_eq!(track.samples.len(), RESERVE);
     }
 
     #[test]

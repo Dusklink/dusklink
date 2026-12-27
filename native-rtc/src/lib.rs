@@ -3,6 +3,7 @@
 //! Native pairs use three data channels. Browser pairs use an Opus audio
 //! track and one state channel. Every datagram goes through the server.
 //! The transport never binds UDP sockets or enumerates local addresses.
+mod voice;
 use mio::{Events, Poll, Token, Waker};
 use serde_json::{Value, json};
 use std::{
@@ -37,6 +38,12 @@ const LABELS: [&str; 3] = ["echo/opus", "echo/screen", "echo/state"];
 pub enum Event {
     Signal(i64, Value),
     Media(i64, u8, Vec<u8>),
+    NativeOpus {
+        peer: i64,
+        missing: u8,
+        previous: Vec<u8>,
+        packet: Vec<u8>,
+    },
     /// Keep the extended RTP counters for loss recovery at the decoder.
     BrowserOpus {
         peer: i64,
@@ -96,7 +103,7 @@ impl Outputs {
             Event::Media(_, SCREEN, _) => {
                 let _ = self.video.try_send(event);
             }
-            Event::Media(..) | Event::BrowserOpus { .. } => {
+            Event::Media(..) | Event::BrowserOpus { .. } | Event::NativeOpus { .. } => {
                 let _ = self.events.try_send(event);
             }
         }
@@ -312,6 +319,9 @@ struct BrowserAudio {
 }
 
 struct Link {
+    voice: voice::Voice,
+    advertised: bool,
+    screen_blocked: bool,
     audio: Option<BrowserAudio>,
     rtc: Rtc,
     pending: Option<SdpPendingOffer>,
@@ -327,6 +337,9 @@ impl Link {
     fn new(rtc: Rtc, seq: u64) -> Self {
         Self {
             rtc,
+            voice: Default::default(),
+            advertised: false,
+            screen_blocked: false,
             audio: None,
             pending: None,
             seq,
@@ -408,13 +421,26 @@ impl Link {
             return;
         }
         if kind == SCREEN {
-            if self.queued.len() < 8 {
+            if !self.screen_blocked && self.queued.len() < 8 {
                 self.queued.push_back(data.clone());
             }
         } else if let Some(id) = self.slots[kind as usize - 1]
             && let Some(mut ch) = self.rtc.channel(id)
         {
-            let _ = ch.write(true, data);
+            if kind == STATE
+                && let Ok(v) = serde_json::from_slice::<Value>(data)
+            {
+                self.advertised = v["opus_red"] == true;
+                if v["mic"] == false || !self.advertised {
+                    self.voice.mute();
+                }
+            }
+            let encoded = if kind == AUDIO && self.advertised {
+                self.voice.encode(data, Instant::now())
+            } else {
+                None
+            };
+            let _ = ch.write(true, encoded.as_deref().unwrap_or(data));
         }
     }
     fn flush_video(&mut self, peer: i64, sockets: &RelaySockets, out: &Outputs) -> bool {
@@ -484,6 +510,38 @@ impl Link {
         if i != 1 {
             if data.len() > 4096 {
                 return false;
+            }
+            if self.audio.is_none()
+                && i == 2
+                && data.len() <= 512
+                && let Ok(v) = serde_json::from_slice::<Value>(&data)
+            {
+                self.voice.enabled = v["opus_red"] == true;
+                // A viewer can install the plugin during a call. Keep state
+                // and microphone audio flowing while they are downloading.
+                self.screen_blocked = v["screen_plugin"] == false || v["h264"] == false;
+            }
+            if i == 0 && data == [voice::REQUEST] && self.voice.enabled {
+                self.voice.protect(Instant::now());
+                return true;
+            }
+            // Audio and state use separate channels. Our advertisement can
+            // reach the sender before their state arrives here.
+            if i == 0 && data.first() == Some(&voice::SEQUENCED) && self.advertised {
+                if let Some(packet) = self.voice.receive(&data, Instant::now()) {
+                    if packet.request
+                        && let Some(mut channel) = self.rtc.channel(cid)
+                    {
+                        let _ = channel.write(true, &[voice::REQUEST]);
+                    }
+                    out.emit(Event::NativeOpus {
+                        peer,
+                        missing: packet.missing,
+                        previous: packet.previous,
+                        packet: packet.current,
+                    });
+                }
+                return true;
             }
             out.emit(Event::Media(peer, i as u8 + 1, data));
         } else {

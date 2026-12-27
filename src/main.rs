@@ -1,7 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod call;
 mod client;
-#[cfg(windows)]
 mod ffmpeg;
 mod keys;
 mod media;
@@ -23,11 +22,7 @@ use gpui_kit::{
 use image::{DynamicImage, Frame};
 use room::{Packet, Room};
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 type Picture = Arc<RenderImage>;
@@ -37,6 +32,10 @@ fn picture(img: DynamicImage) -> Picture {
     for p in pixels.pixels_mut() {
         p.0.swap(0, 2);
     }
+    picture_bgra(pixels)
+}
+
+fn picture_bgra(pixels: image::RgbaImage) -> Picture {
     Arc::new(RenderImage::new([Frame::new(pixels)]))
 }
 
@@ -91,19 +90,19 @@ struct ClassicRoom {
     started: Instant,
     seconds: u64,
     popup: Option<Popup>,
-    #[cfg(windows)]
     component: ffmpeg::Download,
     chat: bool,
     expanded: bool,
     unread: usize,
     notice: Option<(String, Instant)>,
-    capture: Option<media::Capture>,
+    picker: ui::share::Picker,
+    capture: Option<fourdm_screen::Capture>,
+    screen_source: Option<usize>,
+    legacy_screen: bool,
+    preview: Option<fourdm_screen::Decoder>,
     frame: Option<(usize, Picture)>,
-    mic: Option<cpal::Stream>,
-    speaker: Option<cpal::Stream>,
+    audio: fourdm_audio::ClassicAudio,
     deaf: bool,
-    mixer: media::Mixer,
-    speaking: Arc<AtomicBool>,
 }
 impl ClassicRoom {
     fn new(win: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -162,14 +161,18 @@ impl ClassicRoom {
         .detach();
         let executor = cx.background_executor().clone();
         cx.spawn_in(win, async move |weak, cx| {
+            let mut interval = 18;
             loop {
-                executor.timer(Duration::from_millis(18)).await;
-                if !matches!(
-                    cx.update(|win, cx| weak.update(cx, |this, cx| this.tick(win, cx))),
-                    Ok(Ok(()))
-                ) {
-                    break;
-                }
+                executor.timer(Duration::from_millis(interval)).await;
+                interval = match cx.update(|win, cx| {
+                    weak.update(cx, |this, cx| {
+                        this.tick(win, cx);
+                        if this.room.is_some() { 6 } else { 18 }
+                    })
+                }) {
+                    Ok(Ok(ms)) => ms,
+                    _ => break,
+                };
             }
         })
         .detach();
@@ -194,19 +197,19 @@ impl ClassicRoom {
             started: Instant::now(),
             seconds: 0,
             popup: None,
-            #[cfg(windows)]
             component: Default::default(),
             chat: true,
             expanded: false,
             unread: 0,
             notice: None,
+            picker: Default::default(),
             capture: None,
+            screen_source: None,
+            legacy_screen: false,
+            preview: None,
             frame: None,
-            mic: None,
-            speaker: None,
+            audio: Default::default(),
             deaf: false,
-            mixer: Default::default(),
-            speaking: Default::default(),
         };
         if remembered {
             app.verify(cx);
@@ -221,14 +224,11 @@ impl ClassicRoom {
         self.chat = true;
         self.connecting = None;
         self.capture = None;
-        self.mic = None;
-        self.speaker = None;
+        self.audio = Default::default();
         self.deaf = false;
         self.expanded = false;
         self.popup = None;
         self.unread = 0;
-        self.mixer = Default::default();
-        self.speaking = Default::default();
         self.members = Default::default();
         self.messages.clear();
         self.started = Instant::now();
@@ -353,8 +353,32 @@ impl ClassicRoom {
         });
     }
     fn clear_frame(&mut self, win: &mut Window) {
+        self.screen_source = None;
+        self.legacy_screen = false;
+        self.preview = None;
         if let Some((_, frame)) = self.frame.take() {
             let _ = win.drop_image(frame);
+        }
+    }
+    fn receive_screen(&mut self, id: usize, data: Vec<u8>, win: &mut Window) {
+        let legacy = data.starts_with(&[0xff, 0xd8]);
+        if !legacy && !fourdm_screen::is_h264(&data) {
+            return;
+        }
+        if self.screen_source != Some(id) || self.legacy_screen != legacy {
+            self.clear_frame(win);
+            self.screen_source = Some(id);
+            self.legacy_screen = legacy;
+        }
+        if legacy || !ffmpeg::ready() {
+            return;
+        }
+        if self.preview.is_none() {
+            self.preview = fourdm_screen::Decoder::for_display(720).ok();
+        }
+        if let Some(decoder) = &mut self.preview {
+            // Inter-frame prediction requires all access units in order.
+            decoder.push(data);
         }
     }
     fn stop_share(&mut self, win: &mut Window) {
@@ -365,46 +389,13 @@ impl ClassicRoom {
             let _ = r.tx.try_send(Packet(room::STOP, 0, vec![]));
         }
     }
-    fn toggle_mic(&mut self) {
-        self.popup = None;
-        if self.mic.is_some() {
-            self.mic = None;
-        } else {
-            match media::microphone(
-                self.room.as_ref().map(|x| x.tx.clone()),
-                self.speaking.clone(),
-            ) {
-                Ok(s) => self.mic = Some(s),
-                Err(e) => self.note(format!("麦克风不可用 · {e}")),
-            }
-        }
-        let active = self.mic.is_some();
-        if let Some(m) = self.members.get_mut(&self.me) {
-            m.mic = active;
-        }
-        if let Some(room) = &self.room {
-            let _ = room.tx.try_send(Packet(room::MIC, 0, vec![active as u8]));
-        }
-    }
-    fn open_speakers(&mut self) {
-        self.deaf = false;
-        if self.room.is_some() {
-            match media::speakers(self.mixer.clone()) {
-                Ok(s) => self.speaker = Some(s),
-                Err(e) => {
-                    self.deaf = true;
-                    self.note(format!("播放设备不可用 · {e}"));
-                }
-            }
-        }
-    }
     fn tick(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
-        if self.component.progress.is_some() && self.popup == Some(Popup::Share) {
+        if self.component.progress.is_some() {
             cx.notify();
         }
         let sec = self.started.elapsed().as_secs();
-        let mut redraw = sec != self.seconds && self.joined;
+        let mut redraw = self.picker.tick(self.popup == Some(Popup::Share))
+            || (sec != self.seconds && self.joined);
         self.seconds = sec;
         if self
             .notice
@@ -476,7 +467,6 @@ impl ClassicRoom {
             }
             redraw = true;
         }
-        let mut latest = None;
         for _ in 0..40 {
             let Some(room) = &self.room else { break };
             let Packet(kind, id, data) = match room.rx.try_recv() {
@@ -486,7 +476,6 @@ impl ClassicRoom {
                     self.clear_frame(win);
                     self.reset();
                     self.error = Some("已与服务器断开连接。请重试。");
-                    latest = None;
                     redraw = true;
                     break;
                 }
@@ -500,14 +489,11 @@ impl ClassicRoom {
                 room::LEFT | room::STOP => {
                     if kind == room::LEFT {
                         self.members.remove(&i);
-                        self.mixer.lock().unwrap().remove(&i);
+                        self.audio.remove(i);
                     }
-                    if self.frame.as_ref().is_some_and(|(j, _)| *j == i) {
+                    if self.screen_source == Some(i) {
                         self.clear_frame(win);
                         self.expanded = false;
-                    }
-                    if latest.as_ref().is_some_and(|(j, _)| *j == i) {
-                        latest = None;
                     }
                 }
                 room::TEXT => self.message(i, String::from_utf8_lossy(&data).to_string()),
@@ -517,13 +503,13 @@ impl ClassicRoom {
                     }
                 }
                 room::SCREEN => {
-                    if self.capture.is_none() {
-                        latest = Some((i, data));
+                    if self.capture.is_none() && self.members.contains_key(&i) {
+                        self.receive_screen(i, data, win);
                     }
                 }
                 room::AUDIO => {
                     if !self.deaf && self.members.contains_key(&i) {
-                        media::push_audio(&self.mixer, i, &data);
+                        self.audio.receive(i, &data);
                     }
                     if data
                         .as_chunks::<2>()
@@ -541,8 +527,13 @@ impl ClassicRoom {
             }
             redraw = true;
         }
-        if self.speaking.swap(false, Ordering::Relaxed)
+        if let Some(error) = self.audio.take_error() {
+            self.note(error);
+            redraw = true;
+        }
+        if self.audio.take_activity()
             && let Some(m) = self.members.get_mut(&self.me)
+            && m.last_spoke.is_none_or(|t| t.elapsed().as_millis() > 100)
         {
             m.last_spoke = Some(Instant::now());
             redraw = true;
@@ -553,33 +544,37 @@ impl ClassicRoom {
                 redraw = true;
             }
         }
-        if let Some(cap) = &self.capture
-            && let Ok(data) = cap.frames.try_recv()
-        {
-            if let Some(bytes) = data {
-                if let Some(room) = &self.room {
-                    let _ = room.tx.try_send(Packet(room::SCREEN, 0, bytes.clone()));
+        if let Some(cap) = &mut self.capture {
+            match cap.poll() {
+                Ok(Some(bytes)) => {
+                    if let Some(room) = &self.room
+                        && bytes.len() <= 1024 * 1024
+                    {
+                        let _ = room.tx.try_send(Packet(room::SCREEN, 0, bytes.clone()));
+                    }
+                    self.receive_screen(self.me, bytes, win);
                 }
-                latest = Some((self.me, bytes));
-            } else {
-                self.stop_share(win);
-                self.note("无法采集主屏幕，已停止共享");
-                redraw = true;
+                Ok(None) => {}
+                Err(e) => {
+                    self.stop_share(win);
+                    self.note(e);
+                    redraw = true;
+                }
             }
         }
-        if let Some((i, data)) = latest {
-            let mut reader = image::ImageReader::with_format(
-                std::io::Cursor::new(data),
-                image::ImageFormat::Jpeg,
-            );
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(1280);
-            limits.max_image_height = Some(720);
-            reader.limits(limits);
-            if let Ok(decoded) = reader.decode() {
-                self.clear_frame(win);
-                self.frame = Some((i, picture(decoded)));
-                redraw = true;
+        if let (Some(id), Some(decoder)) = (self.screen_source, &mut self.preview) {
+            match decoder.poll() {
+                Ok(Some(image)) => {
+                    if let Some((_, old)) = self.frame.replace((id, picture_bgra(image))) {
+                        let _ = win.drop_image(old);
+                    }
+                    redraw = true;
+                }
+                Err(e) => {
+                    self.note(e);
+                    redraw = true;
+                }
+                Ok(None) => {}
             }
         }
         if redraw {
@@ -594,9 +589,6 @@ const UI_FONT: &str = "Microsoft YaHei UI";
 const UI_FONT: &str = "PingFang SC";
 
 fn main() {
-    #[cfg(target_os = "macos")]
-    fourdm_screen::set_binary_resolver(|| None);
-    #[cfg(windows)]
     ffmpeg::init();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)

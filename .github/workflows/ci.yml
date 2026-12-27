@@ -2,11 +2,22 @@ name: 4dm
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' }}
+
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            native-audio
+            native-screen
+            native-rtc
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -17,23 +28,55 @@ jobs:
             cargo test --locked --manifest-path "$component/Cargo.toml"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+  macos-test:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            native-screen
+      - name: Test native client and screen transport
+        run: |
+          cargo test --locked --workspace
+          cargo test --locked --manifest-path native-screen/Cargo.toml
+
   macos:
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64]
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@v4
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Test native client and screen transport
-        if: matrix.arch == 'arm64'
+      - id: inputs
+        run: bash .github/scripts/desktop-key.sh macos
+      - uses: actions/cache@v5
+        id: package
+        with:
+          key: dmg-${{ matrix.arch }}-${{ steps.inputs.outputs.key }}
+          path: dist-macos/*.dmg*
+      - if: steps.package.outputs.cache-hit != 'true'
+        run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.package.outputs.cache-hit != 'true'
+        with:
+          key: ${{ matrix.target }}
+      - if: steps.package.outputs.cache-hit != 'true'
+        run: bash build-macos.sh ${{ matrix.arch }}
+      - name: Verify DMG checksum
         run: |
-          cargo test --locked --workspace
-          cargo test --locked --manifest-path native-screen/Cargo.toml
-      - run: bash build-macos.sh ${{ matrix.arch }}
+          cd dist-macos
+          shasum -a 256 -c 4dm-macOS-${{ matrix.arch }}.dmg.sha256
       - uses: actions/upload-artifact@v6
         with:
           name: 4dm-macOS-${{ matrix.arch }}
@@ -45,7 +88,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - id: inputs
+        shell: bash
+        run: bash .github/scripts/desktop-key.sh windows
+      - uses: actions/cache@v5
+        id: package
+        with:
+          key: windows-x64-${{ steps.inputs.outputs.key }}
+          path: &windows-packages |
+            dist-release/*.exe
+            dist-release/*.zip
+            dist-release/SHA256SUMS.txt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.package.outputs.cache-hit != 'true'
       - name: Build Windows installers and portable packages
+        if: steps.package.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           if (!(Get-Command makensis.exe -ErrorAction SilentlyContinue)) {
@@ -54,20 +111,23 @@ jobs:
             $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
           }
           ./release-windows.ps1
+      - name: Verify Windows checksums
+        shell: bash
+        run: |
+          cd dist-release
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --strict -c -
       - name: Upload Windows packages and checksums
         uses: actions/upload-artifact@v6
         with:
           name: 4dm-Windows-x64
-          path: |
-            dist-release/*.exe
-            dist-release/*.zip
-            dist-release/SHA256SUMS.txt
+          path: *windows-packages
           if-no-files-found: error
           compression-level: 0
   server:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p fourdm-server
       - name: Test browser chat and calls with simulated devices
         run: |
@@ -75,7 +135,20 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/web-test/node_modules"
           export CHROMIUM="$(command -v google-chrome)"
           node server/tests/browser.cjs target/debug/4dm-server
-      - run: docker compose up -d --build
+      - id: compose
+        run: echo "image=$(docker compose config --images server)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          file: server/Dockerfile
+          tags: ${{ steps.compose.outputs.image }}
+          load: true
+          cache-from: type=gha,scope=4dm-server
+          cache-to: type=gha,scope=4dm-server,mode=min,ignore-error=true
+      - run: docker compose up -d --no-build
       - name: Check protocol and storage after restart
         run: |
           export PYTHONPATH=extensions/examples

@@ -239,9 +239,7 @@ pub struct Desk {
     password_fields: Option<[Entity<InputState>; 3]>,
     group_mask: i64,
     updates: updates::Updates,
-    #[cfg(windows)]
     component: crate::ffmpeg::Download,
-    #[cfg(windows)]
     share_after_install: Option<Instant>,
     // None until a compatible server has answered hello.
     registration: Option<bool>,
@@ -266,6 +264,7 @@ pub struct Desk {
     call: Option<Call>,
     frame: Option<Picture>,
     audio: audio::Panel,
+    picker: share::Picker,
     system_audio: bool,
     show_chat: bool,
 }
@@ -333,7 +332,7 @@ impl Desk {
                     weak.update(app, |s, cx| {
                         s.tick(win, cx);
                         match &s.call {
-                            Some(c) if c.live.source.is_some() => 15,
+                            Some(c) if c.live.source.is_some() => 6,
                             Some(_) => 20,
                             None => 100,
                         }
@@ -407,9 +406,7 @@ impl Desk {
             password_fields: None,
             group_mask: perm::MEMBER,
             updates: updates::Updates::new(),
-            #[cfg(windows)]
             component: Default::default(),
-            #[cfg(windows)]
             share_after_install: None,
             registration: None,
             direct_calls: false,
@@ -433,6 +430,7 @@ impl Desk {
             call: None,
             frame: None,
             audio: audio::Panel::new(cx),
+            picker: Default::default(),
             system_audio: false,
             show_chat: true,
         };
@@ -451,10 +449,13 @@ impl Desk {
         self.info_at = Instant::now();
     }
     fn tick(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(windows)]
         if self.section != Section::Screen || self.modal != Some(Dialog::Settings) {
             self.share_after_install = None;
-        } else if self.component.progress.is_some() {
+        }
+        if self.component.progress.is_some() {
+            cx.notify();
+        }
+        if self.picker.tick(self.modal == Some(Dialog::Sharing)) {
             cx.notify();
         }
         self.refresh_audio_panel(cx);
@@ -482,7 +483,7 @@ impl Desk {
             }
         }
         if let Some(call) = &mut self.call {
-            let (dirty, note, mic_failed) = call.tick(&mut self.frame, win);
+            let (dirty, note, mic_failed, state_changed) = call.tick(&mut self.frame, win);
             if !call.live.allows(voice_rules::SCREEN | voice_rules::SYSTEM) {
                 self.system_audio = false;
             }
@@ -509,8 +510,10 @@ impl Desk {
             if let Some(n) = note {
                 self.notify(n);
             }
-            if dirty || self.call.is_none() {
+            if state_changed || self.call.is_none() {
                 self.update_overlay();
+            }
+            if dirty || self.call.is_none() {
                 cx.notify();
             }
         }
@@ -836,7 +839,11 @@ impl Desk {
             return;
         }
         if self.registration.is_none() {
-            self.client.addr = settings::connection_address(&self.address.read(cx).value());
+            let addr = settings::connection_address(&self.address.read(cx).value());
+            if self.client.addr != addr {
+                self.client.addr = addr;
+                self.updates.reset_source();
+            }
             if self.client.addr.is_empty() {
                 self.error = "请填写服务器地址和端口".into();
                 return;
@@ -894,12 +901,14 @@ impl Desk {
         if self.busy {
             return;
         }
-        #[cfg(windows)]
         if d == Dialog::Sharing && !crate::ffmpeg::ready() {
             self.system_audio = false;
             self.preferences(Section::Screen, win, cx);
             self.share_after_install = self.call.as_ref().map(|c| c.started);
             return;
+        }
+        if d == Dialog::Sharing && !self.call.as_ref().is_some_and(|c| c.live.sharing) {
+            self.picker.refresh();
         }
         if d == Dialog::Password {
             let fields = ["当前密码", "新密码（8 到 128 个字符）", "再次输入新密码"]
@@ -2369,11 +2378,10 @@ impl Desk {
             Dialog::Channel => ("新建文字频道", "输入频道名称", "创建文字频道"),
             Dialog::Voice => ("新建语音频道", "频道名称 · 最长 48 字", "创建语音频道"),
             Dialog::Friend => ("添加好友", "输入对方的完整用户名。", "发送申请"),
-            Dialog::Sharing => (
-                "共享主屏幕",
-                "将向所有通话成员共享整个主屏幕，包括通知。请先关闭敏感内容。",
-                "",
-            ),
+            Dialog::Sharing if self.call.as_ref().is_some_and(|c| c.live.sharing) => {
+                ("调整共享画质", "当前共享来源和声音设置保持不变。", "")
+            }
+            Dialog::Sharing => ("选择共享内容", "", ""),
             Dialog::Sound => ("语音与音频", "", ""),
             Dialog::Device(input) => (
                 if input {
@@ -2456,7 +2464,11 @@ impl Desk {
             ),
         };
         let mut card = col()
-            .w(px(if d == Dialog::Inbox { 736. } else { 440. }))
+            .w(px(match d {
+                Dialog::Inbox => 736.,
+                Dialog::Sharing => 560.,
+                _ => 440.,
+            }))
             .p(px(24.))
             .rounded(px(19.))
             .bg(rgb(PANEL))

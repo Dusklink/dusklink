@@ -91,15 +91,50 @@ impl Client {
         crate::room::header(&mut stream, action)?;
         Ok(stream)
     }
+    pub(crate) fn stream(&self, action: u8) -> io::Result<Box<dyn Tunnel>> {
+        if self.secure() {
+            Ok(Box::new(self.tls(action)?))
+        } else {
+            Ok(Box::new(crate::room::handshake(&self.addr, action)?))
+        }
+    }
+    pub(crate) fn component(
+        &self,
+        id: u8,
+        wait: Duration,
+    ) -> Result<(u32, Box<dyn Tunnel>), String> {
+        if self.addr.is_empty() {
+            return Err("请先连接 4dm 服务器".into());
+        }
+        let mut stream = self
+            .stream(fourdm_server::protocol::COMPONENT)
+            .map_err(|e| self.connection_error(&e))?;
+        stream
+            .socket()
+            .set_read_timeout(Some(wait))
+            .map_err(|_| "无法设置下载超时")?;
+        let mut header = [0; 4];
+        stream
+            .write_all(&[id])
+            .and_then(|_| stream.flush())
+            .and_then(|_| stream.read_exact(&mut header))
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::UnexpectedEof
+                | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::BrokenPipe => "服务器未响应下载请求，请确认已升级 4dm 服务端",
+                _ => "服务器准备文件超时或连接中断，请重试",
+            })?;
+        stream
+            .socket()
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .map_err(|_| "无法设置下载超时")?;
+        Ok((u32::from_be_bytes(header), stream))
+    }
     pub fn tunnel(&self, action: u8, ticket: &str) -> io::Result<Box<dyn Tunnel>> {
         if ticket.len() != 32 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let mut stream: Box<dyn Tunnel> = if self.secure() {
-            Box::new(self.tls(action)?)
-        } else {
-            Box::new(crate::room::handshake(&self.addr, action)?)
-        };
+        let mut stream = self.stream(action)?;
         stream.write_all(ticket.as_bytes())?;
         stream.flush()?;
         let mut ack = [0];
@@ -223,4 +258,27 @@ fn lost_send_ack_reuses_the_same_payload_and_nonce() {
     let result=client.rpc(json!({"op":"send","nonce":uuid::Uuid::new_v4().to_string(),"text":"retry","channel":1})).unwrap();
     assert_eq!(result["id"], 7);
     worker.join().unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn local_server(mut server: fourdm_server::Server, tls: bool) -> Client {
+    use std::{fs, net::TcpListener, thread};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client {
+        addr: listener.local_addr().unwrap().to_string(),
+        ..Default::default()
+    };
+    if tls {
+        let dir = tempfile::tempdir().unwrap();
+        let chain = dir.path().join("cert.pem");
+        let key = dir.path().join("key.pem");
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        fs::write(&chain, cert.cert.pem()).unwrap();
+        fs::write(&key, cert.signing_key.serialize_pem()).unwrap();
+        server = server.with_tls(&chain, &key).unwrap();
+        client.trust = Some(crate::client::make_config(Some(chain)).unwrap());
+        client.addr = format!("tls://{}", client.addr);
+    }
+    thread::spawn(move || server.accept(listener.accept().unwrap().0));
+    client
 }

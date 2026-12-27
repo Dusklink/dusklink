@@ -1,9 +1,11 @@
 //! Community service and TCP media relay for trusted networks.
 pub mod api;
 mod browser_relay;
+mod components;
 pub mod protocol;
 mod secure;
 pub mod social;
+pub mod updates;
 mod web;
 use protocol::*;
 use social::Social;
@@ -76,13 +78,8 @@ impl Drop for Pending {
         self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
-fn serve(
-    mut socket: TcpStream,
-    rooms: &Rooms,
-    social: &Social,
-    pending: Pending,
-    prefixed: bool,
-) -> io::Result<()> {
+fn serve(mut socket: TcpStream, app: &Server, pending: Pending, prefixed: bool) -> io::Result<()> {
+    let (rooms, social) = (&app.rooms, &app.social);
     socket.set_nonblocking(false)?;
     socket.set_nodelay(true)?;
     socket.set_read_timeout(Some(TIMEOUT))?;
@@ -97,6 +94,9 @@ fn serve(
     if matches!(action, RELAY_SEND | RELAY_RECV) {
         let handle = socket.try_clone()?;
         return secure::relay(socket, &handle, social, pending, action);
+    }
+    if action == COMPONENT {
+        return app.components.send(&mut socket);
     }
     if action == RPC {
         socket.set_read_timeout(Some(IDLE_LIMIT))?;
@@ -190,6 +190,7 @@ fn serve(
 pub struct Server {
     relay_port: Arc<std::sync::atomic::AtomicU16>,
     rooms: Rooms,
+    components: Arc<components::Cache>,
     pending: Arc<AtomicUsize>,
     social: Arc<Social>,
     tls: Option<Arc<rustls::ServerConfig>>,
@@ -209,6 +210,7 @@ impl Server {
         Ok(Self {
             relay_port: Default::default(),
             rooms: Default::default(),
+            components: Arc::new(components::Cache::new(path)),
             pending: Default::default(),
             social: Arc::new(social),
             tls: None,
@@ -227,16 +229,17 @@ impl Server {
             let _ = socket.write_all(&[BUSY]);
             return;
         }
-        let tls = self.tls.clone();
-        let rooms = self.rooms.clone();
-        let social = self.social.clone();
+        let app = self.clone();
         let _ = thread::Builder::new().spawn(move || {
-            if let Some(config) = tls {
-                let _ = secure::serve(socket, &social, config, pending);
+            if let Some(config) = &app.tls {
+                let _ = secure::serve(socket, &app, config.clone(), pending);
                 return;
             }
-            let _ = serve(socket, &rooms, &social, pending, false);
-            rooms.lock().unwrap().retain(|_, r| r.strong_count() != 0);
+            let _ = serve(socket, &app, pending, false);
+            app.rooms
+                .lock()
+                .unwrap()
+                .retain(|_, r| r.strong_count() != 0);
         });
     }
     pub fn run(&self, listener: TcpListener) -> io::Result<()> {
