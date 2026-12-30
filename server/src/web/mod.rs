@@ -25,7 +25,7 @@ struct Web {
 type Reply = Response<Full<Bytes>>;
 fn response(status: StatusCode, content: &str, data: impl Into<Bytes>) -> Reply {
     const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-        connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
+        connect-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
         frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     Response::builder()
         .status(status)
@@ -109,7 +109,7 @@ impl Server {
             auth: Arc::new(Semaphore::new(3)),
         });
         println!(
-            "4dm Web HTTP on {addr}. Allowed origins: {}",
+            "Dusklink Web HTTP on {addr}. Allowed origins: {}",
             web.origins.join(", ")
         );
         std::thread::Builder::new()
@@ -218,6 +218,24 @@ impl Web {
                     include_str!("community.js"),
                 ),
                 "/calls.js" => ("text/javascript; charset=utf-8", include_str!("calls.js")),
+                "/inter.woff2" => {
+                    return response(
+                        S::OK,
+                        "font/woff2",
+                        Bytes::from_static(include_bytes!("inter.woff2")),
+                    );
+                }
+                "/LICENSE-Inter.txt" => (
+                    "text/plain; charset=utf-8",
+                    include_str!("LICENSE-Inter.txt"),
+                ),
+                "/ridge.jpg" => {
+                    return response(
+                        S::OK,
+                        "image/jpeg",
+                        Bytes::from_static(include_bytes!("ridge.jpg")),
+                    );
+                }
                 "/station.jpg" => {
                     return response(
                         S::OK,
@@ -225,7 +243,10 @@ impl Web {
                         Bytes::from_static(include_bytes!("station.jpg")),
                     );
                 }
-                "/logo.svg" => ("image/svg+xml", include_str!("logo.svg")),
+                "/logo.svg" => (
+                    "image/svg+xml",
+                    include_str!("../../../assets/dusklink.svg"),
+                ),
                 _ => return reject(S::NOT_FOUND),
             };
             return response(S::OK, mime, body);

@@ -1,10 +1,10 @@
 //! Native call orchestration. Keep network round trips off the media and UI threads.
 use crate::settings::{Sound, Voice};
 use crate::{Picture, client::Client, picture_bgra};
-use fourdm_audio::Audio;
-use fourdm_rtc::{Event, Session};
-use fourdm_screen::{Capture, Decoder, Source};
-use fourdm_server::social::voice_rules;
+use dusklink_audio::Audio;
+use dusklink_rtc::{Event, Session};
+use dusklink_screen::{Capture, Decoder, Source};
+use dusklink_server::social::voice_rules;
 use serde_json::{Value as V, json};
 use std::{
     collections::BTreeMap,
@@ -116,7 +116,7 @@ impl Call {
             latest: latest.clone(),
         };
         thread::Builder::new()
-            .name("4dm media".into())
+            .name("Dusklink media".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let result = setup.run();
@@ -220,7 +220,7 @@ impl Drop for Job {
     }
 }
 
-fn permitted_effect(sound: &Sound, restrictions: i64) -> fourdm_audio::Effect {
+fn permitted_effect(sound: &Sound, restrictions: i64) -> dusklink_audio::Effect {
     if restrictions & voice_rules::EFFECTS != 0 {
         return Default::default();
     }
@@ -636,7 +636,7 @@ impl Job {
                                 }
                             }
                             SCREEN => {
-                                if installed && p.sharing && fourdm_screen::is_h264(&bytes) {
+                                if installed && p.sharing && dusklink_screen::is_h264(&bytes) {
                                     remote_frames.push((id, bytes));
                                 }
                             }
@@ -860,7 +860,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let closed = stop.clone();
-        let mut server = fourdm_server::Server::open(std::path::Path::new(":memory:")).unwrap();
+        let mut server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
         let temp = tempfile::tempdir().unwrap();
         let mut base = Client {
             addr: addr.to_string(),

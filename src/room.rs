@@ -1,4 +1,4 @@
-pub use fourdm_server::protocol::*;
+pub use dusklink_server::protocol::*;
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, TcpStream, ToSocketAddrs},
@@ -121,7 +121,7 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fourdm_server::Server;
+    use dusklink_server::Server;
     use std::{net::TcpListener, time::Duration};
     struct TestServer(String, Option<mpsc::Sender<()>>);
     impl TestServer {

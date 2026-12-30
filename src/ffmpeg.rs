@@ -1,7 +1,7 @@
 //! Required for sending and viewing desktop screen shares. No executable search on PATH, and no
 //! server-provided URLs, archive members or checksums.
 use crate::client::Client;
-use fourdm_server::protocol::{self, Package};
+use dusklink_server::protocol::{self, Package};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -30,7 +30,7 @@ mod package {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .map(|p| p.join("4dm/components/ffmpeg-9.1/ffmpeg.exe"))
+            .map(|p| p.join("Dusklink/components/ffmpeg-9.1/ffmpeg.exe"))
             .ok_or_else(|| "无法定位本地应用目录".into())
     }
 }
@@ -49,7 +49,7 @@ mod package {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .map(|home| {
-                home.join("Library/Application Support/4dm/components")
+                home.join("Library/Application Support/Dusklink/components")
                     .join(format!("ffmpeg-8.1.2-{}", std::env::consts::ARCH))
                     .join("ffmpeg")
             })
@@ -109,7 +109,7 @@ fn executable() -> Option<PathBuf> {
 }
 
 pub fn init() {
-    fourdm_screen::set_binary_resolver(executable);
+    dusklink_screen::set_binary_resolver(executable);
     if let Ok(path) = destination()
         && path.is_file()
     {
@@ -253,7 +253,7 @@ pub fn screen_fixture(color: &str) -> Vec<u8> {
         ])
         .output()
         .unwrap();
-    assert!(output.status.success() && fourdm_screen::is_h264(&output.stdout));
+    assert!(output.status.success() && dusklink_screen::is_h264(&output.stdout));
     output.stdout
 }
 
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn missing_plugin_has_no_direct_download_fallback() {
         for tls in [false, true] {
-            let client = local_server(fourdm_server::Server::default(), tls);
+            let client = local_server(dusklink_server::Server::default(), tls);
             let dir = tempfile::tempdir().unwrap();
             let dest = dir.path().join("ffmpeg");
             let error = install_at(&client, &dest, &AtomicUsize::new(0)).unwrap_err();
@@ -324,16 +324,16 @@ mod tests {
         assert_eq!(fs::read(dest).unwrap(), b"keep");
     }
     #[test]
-    #[ignore = "downloads the pinned FFmpeg build through the local 4dm server"]
+    #[ignore = "downloads the pinned FFmpeg build through the local Dusklink server"]
     fn download_and_install() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("ffmpeg.exe");
         let progress = AtomicUsize::new(0);
         let db = tempfile::tempdir().unwrap();
-        let server = fourdm_server::Server::open(&db.path().join("test.sqlite3")).unwrap();
+        let server = dusklink_server::Server::open(&db.path().join("test.sqlite3")).unwrap();
         let client = local_server(server.clone(), false);
         install_at(&client, &dest, &progress).unwrap();
-        let cached = db.path().join("4dm-components").join(PACKAGE.file);
+        let cached = db.path().join("dusklink-components").join(PACKAGE.file);
         verify(&cached, PACKAGE.sha256).unwrap();
         let modified = cached.metadata().unwrap().modified().unwrap();
         let second = db.path().join("second");

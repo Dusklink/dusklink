@@ -99,7 +99,7 @@ async fn dispatch(
 }
 
 // Peek one decrypted byte. Leave it buffered for TURN framing or pass the
-// consumed ECH2 prefix to the existing blocking native connection handler.
+// consumed DUSK prefix to the existing blocking native connection handler.
 async fn classify<S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static>(
     stream: S,
     local: SocketAddr,
@@ -109,7 +109,7 @@ async fn classify<S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static>(
 ) -> io::Result<Option<(S, Pending)>> {
     let mut stream = BufReader::with_capacity(1, stream);
     match timeout(TIMEOUT, stream.fill_buf()).await??.first() {
-        Some(b'E') => return Ok(Some((stream.into_inner(), pending))),
+        Some(&byte) if byte == MAGIC[0] => return Ok(Some((stream.into_inner(), pending))),
         Some(0) => (),
         _ => return Ok(None),
     }
@@ -125,7 +125,7 @@ async fn classify<S: AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static>(
             conn,
             relay_addr_generator: Box::new(Generator(link.clone())),
         }],
-        realm: "4dm".into(),
+        realm: "dusklink".into(),
         auth_handler: link.clone(),
         channel_bind_timeout: Duration::ZERO,
         alloc_close_notify: None,
@@ -170,7 +170,7 @@ impl AuthHandler for Binding {
         realm: &str,
         _: SocketAddr,
     ) -> Result<Vec<u8>, turn::Error> {
-        if realm != "4dm" || username.len() != 73 {
+        if realm != "dusklink" || username.len() != 73 {
             return Err(denied());
         }
         let (route, password) = self.social.calls.web_route(username).ok_or_else(denied)?;
@@ -216,7 +216,7 @@ impl RelayAddressGenerator for Generator {
     }
 }
 
-// Must match fourdm_rtc::virtual_address. Only the authenticated user IDs
+// Must match dusklink_rtc::virtual_address. Only the authenticated user IDs
 // select the route. This address is used solely for the ICE packet headers.
 fn virtual_address(id: i64) -> SocketAddr {
     let b = id.to_be_bytes();

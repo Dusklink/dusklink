@@ -1,4 +1,4 @@
-//! 4dm's browser-free WebRTC mesh transport.
+//! Dusklink's browser-free WebRTC mesh transport.
 //!
 //! Native pairs use three data channels. Browser pairs use an Opus audio
 //! track and one state channel. Every datagram goes through the server.
@@ -31,8 +31,8 @@ const SCREEN: u8 = 2;
 const STATE: u8 = 3;
 const CHUNK: usize = 8192;
 const MAX_FRAME: usize = 2 * 1024 * 1024;
-// Wire identifiers used by existing 0.7 peers, independent of the display name.
-const LABELS: [&str; 3] = ["echo/opus", "echo/screen", "echo/state"];
+// Keep the state channel label in sync with server/src/web/calls.js.
+const LABELS: [&str; 3] = ["dusklink/opus", "dusklink/screen", "dusklink/state"];
 
 #[derive(Debug)]
 pub enum Event {
@@ -167,7 +167,7 @@ impl Session {
             epoch: 0,
         };
         thread::Builder::new()
-            .name("4dm WebRTC".into())
+            .name("Dusklink WebRTC".into())
             .spawn(move || worker.run())?;
         Ok(Self {
             me,

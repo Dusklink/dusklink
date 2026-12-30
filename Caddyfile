@@ -1,0 +1,3 @@
+{$DUSKLINK_DOMAIN} {
+	reverse_proxy 4dm-server:8787
+}

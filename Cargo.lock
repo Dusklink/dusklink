@@ -2297,16 +2297,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm"
+name = "dusklink"
 version = "1.0.7"
 dependencies = [
  "base64 0.22.1",
  "embed-resource",
- "fourdm-audio",
- "fourdm-extensions",
- "fourdm-rtc",
- "fourdm-screen",
- "fourdm-server",
+ "dusklink-audio",
+ "dusklink-extensions",
+ "dusklink-rtc",
+ "dusklink-screen",
+ "dusklink-server",
  "global-hotkey",
  "gpui-kit",
  "image",
@@ -2328,7 +2328,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm-audio"
+name = "dusklink-audio"
 version = "0.7.0"
 dependencies = [
  "cpal",
@@ -2340,7 +2340,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm-extensions"
+name = "dusklink-extensions"
 version = "0.7.0"
 dependencies = [
  "rand 0.9.5",
@@ -2350,7 +2350,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm-rtc"
+name = "dusklink-rtc"
 version = "0.7.0"
 dependencies = [
  "mio",
@@ -2359,7 +2359,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm-screen"
+name = "dusklink-screen"
 version = "0.7.0"
 dependencies = [
  "image",
@@ -2368,7 +2368,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fourdm-server"
+name = "dusklink-server"
 version = "1.0.7"
 dependencies = [
  "argon2",

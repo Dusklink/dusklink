@@ -1,5 +1,5 @@
 use super::*;
-use fourdm_screen::{Source, Target};
+use dusklink_screen::{Source, Target};
 
 /// Clicking here only installs the viewer. It never opens the source picker.
 pub(super) fn viewer_prompt<T: 'static>(
@@ -15,8 +15,8 @@ pub(super) fn viewer_prompt<T: 'static>(
         .items_center()
         .justify_center()
         .gap(px(12.))
-        .bg(rgb(0x08090b))
-        .rounded(px(15.))
+        .bg(rgb(BG))
+        .rounded(px(10.))
         .child(bold(caption, 17., WHITE).truncate().max_w_full());
     if ffmpeg::ready() {
         return prompt.child(text("请让共享者更新客户端后重新共享。", 14., LIGHT));
@@ -52,7 +52,7 @@ impl Picker {
         self.selected = None;
         self.error = None;
         std::thread::spawn(move || {
-            let _ = tx.send(fourdm_screen::targets());
+            let _ = tx.send(dusklink_screen::targets());
         });
     }
 
@@ -126,7 +126,7 @@ impl Picker {
                     .h(px(34.))
                     .px(px(10.))
                     .justify_start()
-                    .when(chosen, |b| b.bg(rgb(0x204236)))
+                    .when(chosen, |b| b.bg(rgb(SELECTED)))
                     .child(icon(
                         if chosen { "check" } else { "screen-share" },
                         15.,
@@ -159,7 +159,7 @@ impl Picker {
         } else if cfg!(windows) {
             "仅共享选中的窗口。关闭或最小化该窗口会停止共享。"
         } else {
-            "仅共享选中的窗口。请允许 4dm 录制屏幕。"
+            "仅共享选中的窗口。请允许 Dusklink 录制屏幕。"
         };
         col().gap(px(7.)).child(tabs).child(list).child(text(
             hint,

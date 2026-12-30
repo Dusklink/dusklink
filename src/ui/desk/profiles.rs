@@ -126,7 +126,11 @@ impl Desk {
             .relative()
             .size(px(size))
             .flex_shrink_0()
-            .child(self.avatar(id(person), size));
+            .child(self.avatar(
+                id(person),
+                person["name"].as_str().unwrap_or_default(),
+                size,
+            ));
         if let Some(online) = person["online"].as_bool() {
             view = view.child(
                 div()

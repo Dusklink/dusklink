@@ -2,32 +2,32 @@ Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor zlib
-Name "4dm"
+Name "Dusklink"
 !ifdef LITE
-OutFile "${SOURCE}\4dm-Setup-x64-Lite.exe"
+OutFile "${SOURCE}\Dusklink-Setup-x64-Lite.exe"
 !else
-OutFile "${SOURCE}\4dm-Setup-x64.exe"
+OutFile "${SOURCE}\Dusklink-Setup-x64.exe"
 !endif
-InstallDir "$LOCALAPPDATA\Programs\4dm"
-BrandingText "4dm  ${VERSION}"
+InstallDir "$LOCALAPPDATA\Programs\Dusklink"
+BrandingText "Dusklink  ${VERSION}"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "4dm"
-VIAddVersionKey "FileDescription" "4dm Windows x64"
-VIAddVersionKey "LegalCopyright" "4dm contributors"
+VIAddVersionKey "ProductName" "Dusklink"
+VIAddVersionKey "FileDescription" "Dusklink Windows x64"
+VIAddVersionKey "LegalCopyright" "Dusklink contributors"
 VIAddVersionKey "FileVersion" "${VERSION}"
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\4dm"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Dusklink"
 InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
 !define MUI_ABORTWARNING
-!define MUI_ICON "..\assets\4dm.ico"
-!define MUI_UNICON "..\assets\4dm.ico"
+!define MUI_ICON "..\assets\dusklink.ico"
+!define MUI_UNICON "..\assets\dusklink.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\4dm.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\dusklink.exe"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -42,16 +42,16 @@ FunctionEnd
 Section
   SetShellVarContext current
   ; Refuse to overwrite another program or unrelated license files.
-  IfFileExists "$INSTDIR\4dm.exe" 0 check_files
+  IfFileExists "$INSTDIR\dusklink.exe" 0 check_files
   IfFileExists "$INSTDIR\Uninstall.exe" safe
   check_files:
-  IfFileExists "$INSTDIR\4dm.exe" collision
+  IfFileExists "$INSTDIR\dusklink.exe" collision
   IfFileExists "$INSTDIR\Uninstall.exe" collision
   IfFileExists "$INSTDIR\LICENSE" collision
   IfFileExists "$INSTDIR\LICENSE-LUCIDE" collision
   IfFileExists "$INSTDIR\LICENSE-AUDIO" collision safe
   collision:
-  MessageBox MB_OK|MB_ICONSTOP "此目录已有同名文件，请为 4dm 选择单独的安装目录。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "此目录已有同名文件，请为 Dusklink 选择单独的安装目录。" /SD IDOK
   SetErrorLevel 3
   Abort
   safe:
@@ -59,9 +59,9 @@ Section
   ; Never replace a running client. An update may have just requested exit.
   StrCpy $1 100
   wait_client:
-  IfFileExists "$INSTDIR\4dm.exe" 0 ready
+  IfFileExists "$INSTDIR\dusklink.exe" 0 ready
   ClearErrors
-  FileOpen $0 "$INSTDIR\4dm.exe" a
+  FileOpen $0 "$INSTDIR\dusklink.exe" a
   IfErrors busy
   FileClose $0
   Goto ready
@@ -70,7 +70,7 @@ Section
   IntOp $1 $1 - 1
   IntCmp $1 0 locked locked wait_client
   locked:
-  MessageBox MB_OK|MB_ICONSTOP "请先退出所有 4dm 客户端，再运行安装包。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "请先退出所有 Dusklink 客户端，再运行安装包。" /SD IDOK
   SetErrorLevel 2
   Abort
   ready:
@@ -79,7 +79,7 @@ Section
   File "${SOURCE}\LICENSE-LUCIDE"
   File "${SOURCE}\native-audio\LICENSE-AUDIO"
   SetOutPath "$INSTDIR"
-  File "${SOURCE}\4dm.exe"
+  File "${SOURCE}\dusklink.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ; Silent /D= staging can opt out of shortcuts and registration.
   ${GetParameters} $0
@@ -88,40 +88,40 @@ Section
   IfErrors +2
   Goto done
   ClearErrors
-  CreateShortcut "$SMPROGRAMS\4dm.lnk" "$INSTDIR\4dm.exe"
-  CreateShortcut "$DESKTOP\4dm.lnk" "$INSTDIR\4dm.exe"
-  WriteRegStr HKCU "${UNKEY}" "DisplayName" "4dm"
+  CreateShortcut "$SMPROGRAMS\Dusklink.lnk" "$INSTDIR\dusklink.exe"
+  CreateShortcut "$DESKTOP\Dusklink.lnk" "$INSTDIR\dusklink.exe"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Dusklink"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\4dm.exe"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\dusklink.exe"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
   ${GetParameters} $0
   ${GetOptions} $0 "/UPDATE" $1
   IfErrors done
-  Exec '"$INSTDIR\4dm.exe"'
+  Exec '"$INSTDIR\dusklink.exe"'
   done:
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
   ClearErrors
-  Delete "$INSTDIR\4dm.exe"
+  Delete "$INSTDIR\dusklink.exe"
   IfErrors 0 remove
-  MessageBox MB_OK|MB_ICONSTOP "请先退出 4dm。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "请先退出 Dusklink。" /SD IDOK
   SetErrorLevel 2
   Abort
   remove:
   ; An old or isolated installation must not remove a newer installation's shortcuts.
   ReadRegStr $0 HKCU "${UNKEY}" "InstallLocation"
   StrCmp "$INSTDIR" "$0" 0 files
-  Delete "$SMPROGRAMS\4dm.lnk"
-  Delete "$DESKTOP\4dm.lnk"
+  Delete "$SMPROGRAMS\Dusklink.lnk"
+  Delete "$DESKTOP\Dusklink.lnk"
   DeleteRegKey HKCU "${UNKEY}"
   files:
   ; Legacy versions only installed these files in the default directory.
-  StrCmp "$INSTDIR" "$LOCALAPPDATA\Programs\4dm" 0 licenses
+  StrCmp "$INSTDIR" "$LOCALAPPDATA\Programs\Dusklink" 0 licenses
   Delete "$INSTDIR\ffmpeg\bin\ffmpeg.exe"
   RMDir "$INSTDIR\ffmpeg\bin"
   Delete "$INSTDIR\ffmpeg\LICENSE"

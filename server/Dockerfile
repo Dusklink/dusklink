@@ -11,13 +11,14 @@ COPY native-screen/Cargo.toml native-screen/
 RUN mkdir -p src extensions/src native-audio/src native-rtc/src native-screen/src && \
     touch src/main.rs extensions/src/lib.rs native-audio/src/lib.rs native-rtc/src/lib.rs native-screen/src/lib.rs
 COPY server/Cargo.toml server/
+COPY assets/dusklink.svg assets/
 COPY server/src server/src
-RUN cargo build --release --locked -p fourdm-server
+RUN cargo build --release --locked -p dusklink-server
 
 FROM debian:bookworm-slim
 RUN mkdir /data && chown 10001:10001 /data
-COPY --from=builder /build/target/release/4dm-server /usr/local/bin/4dm-server
+COPY --from=builder /build/target/release/dusklink-server /usr/local/bin/dusklink-server
 USER 10001:10001
 WORKDIR /data
 EXPOSE 47830/tcp 8787/tcp
-ENTRYPOINT ["4dm-server", "0.0.0.0:47830", "--db", "/data/4dm.sqlite3"]
+ENTRYPOINT ["dusklink-server", "0.0.0.0:47830", "--db", "/data/dusklink.sqlite3"]

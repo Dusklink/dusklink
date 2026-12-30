@@ -226,7 +226,7 @@ impl Desk {
     pub(super) fn shortcut_page(&self, cx: &mut Context<Self>) -> Div {
         let global = self.keys.bindings.global;
         let mut rows = col()
-            .rounded(px(16.))
+            .rounded(px(10.))
             .bg(rgb(PANEL))
             .p(px(16.))
             .gap(px(8.))
@@ -279,7 +279,9 @@ impl Desk {
                         )
                         .w(px(218.))
                         .justify_center()
-                        .when(editing, |b| b.bg(rgb(PRIMARY)))
+                        .when(editing, |b| {
+                            b.bg(rgb(SELECTED)).border_1().border_color(rgb(FOCUS))
+                        })
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.reset_keys();
                             s.error.clear();
@@ -293,7 +295,7 @@ impl Desk {
             );
         }
         let mut delays = col()
-            .rounded(px(16.))
+            .rounded(px(10.))
             .bg(rgb(PANEL))
             .p(px(16.))
             .gap(px(8.))

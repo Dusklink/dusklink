@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 let url, nativePort;
 const server = spawn(
-  process.argv[2] || "target/debug/4dm-server",
+  process.argv[2] || "target/debug/dusklink-server",
   [
     "127.0.0.1:" + (process.env.NATIVE_TEST_PORT || 0),
     "--web",
@@ -23,8 +23,8 @@ const ready = new Promise((resolve, reject) => {
   const lines = require("node:readline").createInterface({ input: server.stdout });
   lines.on("line", (line) => {
     console.log(line);
-    const native = line.match(/^4dm Server listening on 127\.0\.0\.1:(\d+)/);
-    const web = line.match(/^4dm Web HTTP on 127\.0\.0\.1:(\d+)/);
+    const native = line.match(/^Dusklink Server listening on 127\.0\.0\.1:(\d+)/);
+    const web = line.match(/^Dusklink Web HTTP on 127\.0\.0\.1:(\d+)/);
     if (native) nativePort = Number(native[1]);
     if (web) url = "http://127.0.0.1:" + web[1];
     if (nativePort && url) {
@@ -37,7 +37,7 @@ async function native(command) {
   const socket = require("node:net").connect(nativePort, "127.0.0.1");
   const payload = Buffer.from(JSON.stringify(command)),
     head = Buffer.alloc(9);
-  head.write("ECH2");
+  head.write("DUSK");
   head[4] = 3;
   head.writeUInt32BE(payload.length, 5);
   socket.write(Buffer.concat([head, payload]));
@@ -65,6 +65,10 @@ async function register(page, name, link = url) {
   });
   await page.goto(link);
   if (name === "雾岛") {
+    assert.equal(await page.title(), "Dusklink · 社区");
+    assert.equal(await page.locator("#gate .brand").innerText(), "Dusklink");
+    assert(await page.locator("#gate .brand img").evaluate((img) => img.naturalWidth > 0));
+    await page.waitForSelector("html.dark");
     await snap(page, "web-login");
     await page.click("#reveal");
     assert.equal(await page.getAttribute("#password", "type"), "text");
@@ -72,8 +76,8 @@ async function register(page, name, link = url) {
     await page.waitForSelector("html.still");
     await page.click("#gateTheme");
     await page.reload();
-    await page.waitForSelector("html.still.dark");
-    await snap(page, "web-night");
+    await page.waitForSelector("html.still:not(.dark)");
+    await snap(page, "web-light");
     await page.click("#gateTheme");
     await page.click("#motion");
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -84,7 +88,8 @@ async function register(page, name, link = url) {
   } else {
     await snap(page, "web-mobile-login");
   }
-  await page.click("#switchAuth");
+  if (!new URL(link).searchParams.has("register")) await page.click("#switchAuth");
+  assert.equal(await page.locator("#authTitle").innerText(), "创建账号");
   assert.equal(await page.getAttribute("#password", "type"), "password");
   await page.fill("#username", name);
   await page.fill("#password", "browser-test-only");
@@ -169,7 +174,7 @@ async function run() {
     const code = await a.textContent("#panel code");
     assert.equal(code, "hill-2026");
     await a.keyboard.press("Escape");
-    await register(b, "小鹿", url + "/#join=" + code);
+    await register(b, "小鹿", url + "/?register=1#join=" + code);
     await b.click("#panel .primary");
     await b.waitForSelector("#draft");
     assert(await b.isHidden("#editChannel"));
@@ -200,6 +205,7 @@ async function run() {
     await focused.dispose();
     await a.locator("#draft").focus();
     await a.mouse.move(1, 1);
+    if (process.env.SNAPSHOTS) await a.waitForSelector("#toast", { state: "hidden" });
     await snap(a, "web-chat");
     await snap(b, "web-mobile");
     await a.fill("#draft", "   ");
@@ -219,11 +225,11 @@ async function run() {
     await a.waitForSelector("#jump", { state: "hidden" });
     await a.setViewportSize({ width: 1320, height: 824 });
     await a.click("#theme");
-    await a.waitForSelector("html.dark");
-    await a.waitForFunction(() => !document.getAnimations().length);
-    await snap(a, "web-chat-night");
-    await a.click("#theme");
     await a.waitForSelector("html:not(.dark)");
+    await a.waitForFunction(() => !document.getAnimations().length);
+    await snap(a, "web-chat-light");
+    await a.click("#theme");
+    await a.waitForSelector("html.dark");
     await a.click("article .thread");
     await a.waitForFunction(() => document.querySelectorAll("article").length === 2);
     await click(a, "回到最新");
@@ -436,8 +442,8 @@ async function run() {
     await b.getByText("语音大厅 · 0/0 已连接").waitFor();
     await click(a, "加入语音通话");
     await b.getByText("语音大厅 · 1/1 已连接").waitFor();
-    const token = await a.evaluate(() => JSON.parse(sessionStorage.getItem("4dm")).token);
-    const user = await b.evaluate(() => JSON.parse(sessionStorage.getItem("4dm")).id);
+    const token = await a.evaluate(() => JSON.parse(sessionStorage.getItem("dusklink")).token);
+    const user = await b.evaluate(() => JSON.parse(sessionStorage.getItem("dusklink")).id);
     const group = (await native({ op: "servers", token })).items[0].id;
     await b.evaluate(
       () =>
@@ -466,14 +472,19 @@ async function run() {
     await repeat.fill("browser-updated");
     await click(a, "修改并重新登录");
     await a.waitForSelector("#auth");
-    assert.equal(await a.evaluate(() => sessionStorage.getItem("4dm")), null);
+    assert.equal(await a.evaluate(() => sessionStorage.getItem("dusklink")), null);
     await a.fill("#username", "雾岛");
     await a.fill("#password", "browser-updated");
     await a.click("#submitAuth");
     await a.waitForSelector("#shell");
     await a.click("#logout");
     await a.waitForSelector("#auth");
-    assert.equal(await a.evaluate(() => sessionStorage.getItem("4dm-drafts")), null);
+    assert.equal(await a.evaluate(() => sessionStorage.getItem("dusklink-drafts")), null);
+    await a.route("**/api", route => route.fulfill({ json: { registration: false } }));
+    await a.goto(url + "/?register=1");
+    await a.getByText(/社区未开放注册/).waitFor();
+    assert.equal(await a.locator("#authTitle").innerText(), "登录社区");
+    assert(await a.locator("#switchAuth").isHidden());
     assert.deepEqual(errors, []);
     console.log("Browser checks passed");
   } catch (e) {

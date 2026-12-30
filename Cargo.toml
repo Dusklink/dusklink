@@ -1,12 +1,12 @@
 [package]
 license = "MIT"
-repository = "https://github.com/lnatpunblhna/4dm"
-name = "fourdm"
+repository = "https://github.com/Dusklink/dusklink"
+name = "dusklink"
 version = "1.0.7"
 edition = "2024"
 
 [[bin]]
-name = "4dm"
+name = "dusklink"
 path = "src/main.rs"
 
 [workspace]
@@ -20,14 +20,14 @@ semver = "1"
 tempfile = "3"
 rustls = { version = "0.23", default-features = false, features = ["ring","std"] }
 webpki-roots = "1"
-fourdm-server = { path = "server" }
-fourdm-extensions = { path = "extensions" }
+dusklink-server = { path = "server" }
+dusklink-extensions = { path = "extensions" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
-fourdm-audio = {path="native-audio"}
-fourdm-screen = {path="native-screen"}
-fourdm-rtc = {path="native-rtc"}
+dusklink-audio = {path="native-audio"}
+dusklink-screen = {path="native-screen"}
+dusklink-rtc = {path="native-rtc"}
 gpui-kit = "1"
 image = {version="0.25", default-features=false, features=["jpeg","png"]}
 uuid = {version="1", features=["v4"]}
@@ -50,7 +50,7 @@ embed-resource = "3"
 [profile.dev.package.image]
 opt-level = 2
 
-[profile.dev.package.fourdm]
+[profile.dev.package.dusklink]
 opt-level = 1
 
 [profile.dev]
@@ -63,11 +63,11 @@ opt-level = 3
 
 [profile.dev.package.opus1]
 opt-level = 3
-[profile.dev.package.fourdm-audio]
+[profile.dev.package.dusklink-audio]
 opt-level = 3
-[profile.dev.package.fourdm-rtc]
+[profile.dev.package.dusklink-rtc]
 opt-level = 3
-[profile.dev.package.fourdm-screen]
+[profile.dev.package.dusklink-screen]
 opt-level = 3
 [profile.dev.package.str0m]
 opt-level = 3

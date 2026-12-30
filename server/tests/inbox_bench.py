@@ -1,7 +1,7 @@
 """Measure loopback inbox and history RPCs with 100k channel posts and 100k DMs.
 
 Run with PYTHONPATH=extensions/examples python server/tests/inbox_bench.py
-target/release/4dm-server. Multiple server binaries may be compared.
+target/release/dusklink-server. Multiple server binaries may be compared.
 """
 import argparse
 from pathlib import Path
@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-from fourdm_bot import FourDmBot
+from dusklink_bot import DusklinkBot
 
 
 def measure(bot, binary, name, op, expected_ids, more=None, **params):
@@ -37,7 +37,7 @@ def profile(binary):
         child = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            bot = FourDmBot(addr)
+            bot = DusklinkBot(addr)
             for _ in range(60):
                 if child.poll() is not None:
                     raise RuntimeError("Server exited before startup")

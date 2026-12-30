@@ -68,7 +68,7 @@ pub(crate) fn install(win: &Window, cx: &mut App) -> Entity<CloseSettings> {
                 .font_family(crate::UI_FONT)
                 .overlay_closable(false)
                 .w(px(482.))
-                .title("关闭 4dm")
+                .title("关闭 Dusklink")
                 .child(prompt.clone())
         });
         false
@@ -105,7 +105,7 @@ impl Render for CloseSettings {
         for (action, label, description) in [
             (Ask, "每次询问", "关闭时选择最小化或直接退出。"),
             (Tray, MINIMIZE, "通话和屏幕共享继续运行。点击应用图标恢复。"),
-            (Exit, "直接退出", "结束通话和屏幕共享，退出 4dm。"),
+            (Exit, "直接退出", "结束通话和屏幕共享，退出 Dusklink。"),
         ] {
             let active = self.action == action;
             options = options.child(
@@ -163,7 +163,7 @@ fn prompt_button(id: &'static str, label: &'static str, color: u32, cx: &App) ->
     Button::new(id)
         .custom(
             ButtonCustomVariant::new(cx)
-                .foreground(rgb(WHITE).into())
+                .foreground(rgb(if color == PRIMARY { ON_PRIMARY } else { WHITE }).into())
                 .hover(bg.blend(rgba(0xffffff14)).into())
                 .active(bg.blend(rgba(0x00000026)).into()),
         )
@@ -183,7 +183,7 @@ impl Render for ClosePrompt {
         col()
             .gap(px(16.))
             .child(text(
-                if cfg!(target_os = "macos") {"最小化后，通话、麦克风和屏幕共享会继续运行。点击程序坞图标恢复窗口。"} else {"最小化到托盘后，通话、麦克风和屏幕共享会继续运行。点击右下角的 4dm 图标可恢复窗口，右键可退出。"},
+                if cfg!(target_os = "macos") {"最小化后，通话、麦克风和屏幕共享会继续运行。点击程序坞图标恢复窗口。"} else {"最小化到托盘后，通话、麦克风和屏幕共享会继续运行。点击右下角的 Dusklink 图标可恢复窗口，右键可退出。"},
                 14.,
                 LIGHT,
             ))

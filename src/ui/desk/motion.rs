@@ -17,7 +17,6 @@ pub(super) struct Scene {
     pub title: &'static str,
     pub caption: &'static str,
     pub icon: &'static str,
-    pub color: u32,
     pub art: Art,
 }
 
@@ -26,14 +25,12 @@ impl Scene {
         title: &'static str,
         caption: &'static str,
         icon: &'static str,
-        color: u32,
         art: Art,
     ) -> Self {
         Self {
             title,
             caption,
             icon,
-            color,
             art,
         }
     }
@@ -47,7 +44,6 @@ struct Transition {
     scene: Scene,
     outgoing: Option<Scene>,
     start: Instant,
-    from: Rgba,
     from_row: f32,
 }
 
@@ -55,12 +51,11 @@ struct Transition {
 pub(super) struct Motion {
     transition: Option<Transition>,
     pub row: f32,
-    color: Rgba,
     elapsed: f32,
 }
 
 impl Motion {
-    // Retarget from the last painted color and cursor, even during a rapid switch.
+    // Retarget from the last painted cursor, even during a rapid switch.
     pub fn frame(
         &mut self,
         target: Option<(usize, Scene)>,
@@ -77,14 +72,12 @@ impl Motion {
             .is_none_or(|t| t.scene.title != scene.title)
         {
             if self.transition.is_none() {
-                self.color = rgb(PANEL);
                 self.row = row as f32;
             }
             self.transition = Some(Transition {
                 scene,
                 outgoing: self.transition.as_ref().map(|t| t.scene),
                 start: Instant::now(),
-                from: self.color,
                 from_row: self.row,
             });
         }
@@ -96,9 +89,6 @@ impl Motion {
         } else {
             change.start.elapsed().as_secs_f32()
         };
-        self.color = change
-            .from
-            .blend(rgb(scene.color).opacity(ease(self.elapsed / 0.48)));
         self.row = change.from_row + (row as f32 - change.from_row) * ease(self.elapsed / 0.27);
         if self.elapsed < 0.81 {
             cx.on_next_frame(win, |_, _, cx| cx.notify());
@@ -125,12 +115,14 @@ impl Motion {
             .w_full()
             .h(px(height))
             .flex_shrink_0()
-            .rounded(px(21.))
+            .rounded(px(12.))
             .overflow_hidden()
+            .border_1()
+            .border_color(rgba(LINE))
             .bg(linear_gradient(
                 112.,
-                linear_color_stop(self.color.blend(rgba(0x100c344a)), 0.),
-                linear_color_stop(self.color, 1.),
+                linear_color_stop(rgb(SURFACE), 0.),
+                linear_color_stop(rgb(BUTTON), 1.),
             ));
         if handoff < 1.
             && let Some(old) = previous
@@ -162,10 +154,10 @@ fn hero_layer(scene: Scene, section: &'static str, compact: bool, elapsed: f32) 
             0.,
         ))
         .child(reveal(
-            bold(scene.title, if compact { 25. } else { 34. }, WHITE).truncate(),
+            bold(scene.title, if compact { 23. } else { 29. }, WHITE).truncate(),
             0.035,
         ))
-        .child(reveal(text(scene.caption, 13., 0xf3f1ff).truncate(), 0.075));
+        .child(reveal(text(scene.caption, 13., LIGHT).truncate(), 0.075));
     row()
         .absolute()
         .inset_0()
@@ -208,7 +200,7 @@ fn halo(t: f32) -> impl IntoElement {
     .size_full()
 }
 
-pub(super) const LEVEL_COLORS: [u32; 3] = [0xffcb85, 0xf6a8d1, 0x81ebdc];
+pub(super) const LEVEL_COLORS: [u32; 3] = [MINT, 0x82c5ff, ACCENT];
 
 // All coordinates are local to the right-hand 210 x 116 area.
 fn disk(x: f32, y: f32, r: f32, c: Rgba) -> Div {
@@ -228,13 +220,13 @@ fn ring(x: f32, y: f32, r: f32) -> Div {
 
 fn illustration(art: Art, elapsed: f32) -> Div {
     let mut field = div().relative().flex_shrink_0().w(px(210.)).h(px(116.));
-    let colors = [0xffdc91, 0xff9eb6, 0x93f3de, 0xbec4ff, 0xffffff];
+    let colors = [0xffbe86, 0xff99b5, MINT, ACCENT, 0x86ceff];
     let at = |i: usize| ease((elapsed - 0.026 * i as f32) / 0.52);
     let t = at(0);
     field = field.child(halo(at(5)));
     match art {
         Art::Bloom => {
-            for (i, color) in [0xffdc91, 0xf5a3d6, 0xb0a4ff].into_iter().enumerate() {
+            for (i, color) in [LIGHT, SOFT, WHITE].into_iter().enumerate() {
                 let p = at(i * 4);
                 let theta = i as f32 * std::f32::consts::TAU / 3. - 1.57 - (1. - p) * 1.6;
                 let x = 105. + theta.cos() * 22. * p;
@@ -265,7 +257,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
             field = field
                 .child(ring(105., 58., 24. * t))
                 .child(disk(105., 58., 13. * t, rgb(WHITE)))
-                .child(disk(105., 58., 5. * t, rgb(0x943e33)));
+                .child(disk(105., 58., 5. * t, rgb(BUTTON)));
         }
         Art::Orbit => {
             for i in 0..3 {
@@ -287,7 +279,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
             }
             field = field
                 .child(disk(105., 58., 10. * t, rgb(WHITE)))
-                .child(disk(105., 58., 4. * t, rgb(0x28244b)));
+                .child(disk(105., 58., 4. * t, rgb(BUTTON)));
         }
         Art::Mixer(levels) => {
             for (i, value) in levels.into_iter().enumerate() {
@@ -315,7 +307,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
                                     .child(div().h_full().w(px(w)).rounded_full().bg(color))
                                     .child(disk(w, 2., 13. * p, color.opacity(0.2)))
                                     .child(disk(w, 2., 8. * p, rgb(WHITE)))
-                                    .child(disk(w, 2., 3. * p, rgb(0x272143)))
+                                    .child(disk(w, 2., 3. * p, rgb(BUTTON)))
                             },
                         ),
                 );
@@ -343,7 +335,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
                         .opacity(p)
                         .bg(rgba(0xffffff29).blend(rgb(colors[i % 5]).opacity(on)))
                         .when(active, |key| {
-                            key.child(disk(14., 14., 2.6, rgba(0x45265bab)))
+                            key.child(disk(14., 14., 2.6, rgba(0x151617ab)))
                         }),
                 );
             }
@@ -362,7 +354,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
                         .w(px(4.))
                         .h(px(h * 2.))
                         .rounded_full()
-                        .bg(rgb(0xffb08e).blend(rgb(0xffefdb).opacity(p * (1. - x.abs() / 16.)))),
+                        .bg(rgb(SOFT).blend(rgb(WHITE).opacity(p * (1. - x.abs() / 16.)))),
                 );
             }
         }
@@ -377,7 +369,7 @@ fn illustration(art: Art, elapsed: f32) -> Div {
                         .top(px(22. - offset * 10.))
                         .w(px(88.))
                         .h(px(72.))
-                        .rounded(px(14.))
+                        .rounded(px(10.))
                         .bg(rgb(color).opacity(0.65))
                         .opacity(p)
                         .child(disk(22., 22., 6., rgba(0xffffffce))),

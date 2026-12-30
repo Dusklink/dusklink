@@ -1,4 +1,4 @@
-# 4dm 1.0.7 服务端与接口
+# Dusklink 1.0.7 服务端与接口
 
 ## 社区身份组权限
 
@@ -6,38 +6,36 @@
 
 权限按位组合，发言及编辑 1，上传 2，添加回应 4，加入语音 8，获取邀请码 16，置顶 32，删除他人消息 64，管理频道（创建、改名、删除）128，轮换邀请码 256，移出无自定义组的普通成员 512，编辑社区名称 1024。上传依赖发言，轮换依赖获取邀请码。普通成员默认 31，管理员及所有者为 2047。仅所有者可以改身份组或提升管理员。管理员可移除包括自定义组在内的普通成员。撤销语音权限时清除该社区相应会话。群组不影响好友通话和私信。
 
-首次启动新版服务端时，数据库自动升级到版本 3，保留已有身份组和成员分配。已有自定义组不会自动获得编辑社区名称的权限。
-
 以下操作均需 owner 身份及 `server` 字段。使用 `save_group` 写入 `id`、`name` 和 `permissions`，创建时 id 为 0，返回保存后的 id。使用 `assign_group` 指定 `user` 与组 `id`，0 恢复默认。使用 `delete_group` 指定 `id`，原成员恢复普通成员权限。退出社区或被移出会清除组分配。隐藏邀请码无法撤销已知的旧码，如有需要请轮换。
 
-一个 4dmServer 进程可以托管多个社区。账号、好友、社区、频道、消息和附件存入 SQLite。WebRTC 的在线成员与待取信令保存在内存里，重启服务后需要重新加入通话。
+一个 `dusklink-server` 进程可以托管多个社区。账号、好友、社区、频道、消息和附件存入 SQLite。WebRTC 的在线成员与待取信令保存在内存里，重启服务后需要重新加入通话。
 
 ## 运行与部署
 
-程序默认只监听本机 TCP `127.0.0.1:47830`。若未指定 `--db`，程序先查找当前工作目录中的 `4dm.sqlite3`，再查找旧版的 `echo.sqlite3`。两者都不存在时会创建 `4dm.sqlite3`。使用 Windows 便携包时，在解压目录打开 PowerShell 运行以下命令。
+程序默认只监听本机 TCP `127.0.0.1:47830`。若未指定 `--db`，程序会在当前工作目录打开或创建 `dusklink.sqlite3`。使用 Windows 便携包时，在解压目录打开 PowerShell 运行以下命令。
 
 ```powershell
-.\4dmServer.exe
+.\dusklink-server.exe
 ```
 
 要在可信局域网内使用，可显式指定服务端电脑的网卡地址和数据库文件。请将示例 IP 替换成实际的局域网 IP。数据库父目录应存在且可写。
 
 ```powershell
-.\4dmServer.exe 192.168.1.8:47830 --db .\4dm.sqlite3
+.\dusklink-server.exe 192.168.1.8:47830 --db .\dusklink.sqlite3
 ```
 
 同一网络的用户在客户端输入 `192.168.1.8:47830`。用 Ctrl+C 停止服务。服务端与客户端独立，服务器无需图形桌面。也可在项目根目录单独编译并在 Linux 上启动。
 
 ```sh
-cargo build --release --locked -p fourdm-server
-./target/release/4dm-server 127.0.0.1:47830 --db ./4dm.sqlite3
+cargo build --release --locked -p dusklink-server
+./target/release/dusklink-server 127.0.0.1:47830 --db ./dusklink.sqlite3
 ```
 
 ### 桌面端共享插件
 
-新版桌面客户端通过当前 4dm 服务端下载 FFmpeg。先升级服务端，再升级客户端。下载与通话使用同一端口，沿用 TCP 或 TLS 配置，无需启用网页服务。升级前已安装且校验通过的插件可继续使用。
+桌面客户端通过当前 Dusklink 服务端下载 FFmpeg。下载与通话使用同一端口，沿用 TCP 或 TLS 配置，无需启用网页服务。
 
-服务端按需通过 HTTPS 拉取指定版本，校验大小和 SHA-256 后原子写入数据库同级的 `4dm-components/`。首次下载需要服务器能访问上游并可写入该目录。后续请求直接读取校验通过的缓存。服务端只分发文件，不执行 FFmpeg。缓存可删除后重新生成，不包含在 SQLite 备份中。Compose 默认目录为 `/data/4dm-components/`。
+服务端按需通过 HTTPS 拉取指定版本，校验大小和 SHA-256 后原子写入数据库同级的 `dusklink-components/`。首次下载需要服务器能访问上游并可写入该目录。后续请求直接读取校验通过的缓存。服务端只分发文件，不执行 FFmpeg。缓存可删除后重新生成，不包含在 SQLite 备份中。Compose 默认目录为 `/data/dusklink-components/`。
 
 若服务器无法联网，可将下列原始文件按表中名称放入缓存目录，确保服务端可读即可。插件版本、文件大小和 SHA-256 见 [protocol.rs](../src/protocol.rs)。
 
@@ -47,14 +45,14 @@ cargo build --release --locked -p fourdm-server
 | Mac Apple 芯片 | 2 | `ffmpeg-8.1.2-2-osx-arm64` | [Shaka arm64](https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/n8.1.2-2/ffmpeg-osx-arm64) |
 | Mac Intel | 3 | `ffmpeg-8.1.2-2-osx-x64` | [Shaka x64](https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/n8.1.2-2/ffmpeg-osx-x64) |
 
-插件是公开资源，经典房间也能下载，不需要账号令牌。每台服务端最多同时处理 8 个插件或客户端更新请求，同一平台首次拉取时只发起一次下载，失败后等待 30 秒再试。客户端发送 `ECH2` 和操作字节 6，收到 `ECH2` 后发送单字节包编号。服务端返回 4 字节大端长度和原始文件。长度字段为 0、1、2 时分别表示不支持该版本、文件不可用、下载繁忙。客户端只接受内置的长度和摘要，下载失败时不会直连上游。
+插件是公开资源，经典房间也能下载，不需要账号令牌。每台服务端最多同时处理 8 个插件或客户端更新请求，同一平台首次拉取时只发起一次下载，失败后等待 30 秒再试。客户端发送 `DUSK` 和操作字节 6，收到 `DUSK` 后发送单字节包编号。服务端返回 4 字节大端长度和原始文件。长度字段为 0、1、2 时分别表示不支持该版本、文件不可用、下载繁忙。客户端只接受内置的长度和摘要，下载失败时不会直连上游。
 
 ### 桌面客户端更新
 
-新版桌面端从当前服务器获取签名清单和本机安装包。更新与 FFmpeg 共用 TCP 或 TLS 端口，不需要网页服务。客户端和服务端各自用编译时内置的 Ed25519 公钥验证清单，并核对文件大小及 SHA-256。安装程序只在用户确认后由客户端启动。旧客户端首次迁移仍需通过原渠道或手动安装。
+桌面端从当前服务器获取签名清单和本机安装包。更新与 FFmpeg 共用 TCP 或 TLS 端口，不需要网页服务。客户端和服务端各自用编译时内置的 Ed25519 公钥验证清单，并核对文件大小及 SHA-256。安装程序只在用户确认后由客户端启动。
 
-- **本地分发**。在数据库同级创建 `4dm-updates/`（Compose 默认 `/data/4dm-updates/`），将同一版本的安装包和 `4dm-updates.json` 原样放入，最后替换清单即可生效。清单存在时只读取本地文件，签名错误或文件损坏时拒绝分发。此目录独立于数据库备份，不要放入签名私钥。
-- **在线分发**。没有本地清单时，服务端按请求从项目 GitHub Releases 最新正式版获取 `4dm-updates.json`，在内存缓存 15 分钟。上游尚未发布清单时返回暂无更新。安装包按需下载到数据库同级的 `4dm-components/`，校验通过后原子替换旧缓存。同一平台的并发请求共用一次下载。客户端不会直连 GitHub 或官网。
+- **本地分发**。在数据库同级创建 `dusklink-updates/`（Compose 默认 `/data/dusklink-updates/`），将同一版本的安装包和 `dusklink-updates.json` 原样放入，最后替换清单即可生效。清单存在时只读取本地文件，签名错误或文件损坏时拒绝分发。此目录独立于数据库备份，不要放入签名私钥。
+- **在线分发**。没有本地清单时，服务端按请求从项目 GitHub Releases 最新正式版获取 `dusklink-updates.json`，在内存缓存 15 分钟。上游尚未发布清单时返回暂无更新。安装包按需下载到数据库同级的 `dusklink-components/`，校验通过后原子替换旧缓存。同一平台的并发请求共用一次下载。客户端不会直连 GitHub 或官网。
 - **协议**。沿用插件请求的操作字节 6。编号 10 获取签名清单，11 和 12 分别获取 Windows 通用版和固定地址版，13 和 14 分别获取 Apple 芯片和 Intel 版 DMG。返回长度 3 表示暂无更新，其他错误码同插件。服务器只接受预定义编号。清单上限为 64 KiB，每个安装包上限为 256 MiB。
 
 制作更新包参见[发布签名说明](../../CONTRIBUTING.md#发布桌面更新)。只发布一个平台时，其他平台无法通过该清单升级。
@@ -64,10 +62,10 @@ cargo build --release --locked -p fourdm-server
 1.0 起，可在服务运行期间创建 SQLite 快照。请显式指定正在使用的数据库文件，以及有写权限的目录下尚不存在的目标文件。此命令执行后退出，不监听端口。
 
 ```powershell
-.\4dmServer.exe --db .\4dm.sqlite3 --backup-to .\before-upgrade.sqlite3
+.\dusklink-server.exe --db .\dusklink.sqlite3 --backup-to .\before-upgrade.sqlite3
 ```
 
-Linux 下使用 `4dm-server --db /data/4dm.sqlite3 --backup-to /data/before-upgrade.sqlite3`。在 Compose 中可在这条命令前加 `docker compose exec server`。请将生成的文件复制到独立的受保护存储。
+Linux 下使用 `dusklink-server --db /data/dusklink.sqlite3 --backup-to /data/before-upgrade.sqlite3`。在 Compose 中可在这条命令前加 `docker compose exec server`。请将生成的文件复制到独立的受保护存储。
 
 - 命令包含已提交的 WAL 数据，清除副本中的登录会话，检查 SQLite 完整性及外键后才写出目标文件。目标文件或其日志已存在时拒绝写入。失败时请确认源路径、读写权限和可用空间，并换一个新文件名重试。
 - 备份含账号密码摘要、消息和附件，未加密。证书、私钥、ICE 配置和客户端设置需另行保管。
@@ -82,7 +80,7 @@ Linux 下使用 `4dm-server --db /data/4dm.sqlite3 --backup-to /data/before-upgr
 供手机或其他设备使用时，请将网页放在专用 HTTPS 域名的根路径。以本机反向代理和 `chat.example.com` 为例，保留代理入口的 Host 和浏览器发送的 Origin。以下参数只启用本机 HTTP，原生 TCP 仍只监听回环地址。
 
 ```sh
-4dm-server 127.0.0.1:47830 --web 127.0.0.1:8787 --web-origin https://chat.example.com
+dusklink-server 127.0.0.1:47830 --web 127.0.0.1:8787 --web-origin https://chat.example.com
 ```
 
 对应的 Caddyfile 示例，需要自行将域名解析到服务器并配置 HTTPS 所需的网络访问。
@@ -97,28 +95,28 @@ chat.example.com {
 - 对外部署请限制注册、在反向代理配置请求限速，并避免记录 Authorization 和请求正文。允许 12 MiB 的请求体和超过 30 秒的读取超时。浏览器使用 `sessionStorage` 保存登录令牌，仅向同源服务发送。使用邀请链接的用户仍需登录并确认加入。
 - 网页 `POST /api` 接受 JSON 请求，操作字段与原生 RPC 相同，认证使用 `Authorization: Bearer <token>`。网页端只开放所需操作。`POST /watch` 接收 `channel` 或好友 `user`，以及可选的上次 `version`。权限验证通过后返回版本标识。版本相同则等待变化，最长等待 18 秒。客户端发现变化后使用 `messages` 重新读取。该接口不会返回消息内容或推进已读位置。
 - 浏览器端使用 `web_join`、`web_poll`、`web_signal`、`web_leave`，与桌面端共享房间、权限、`participants` 名单和 `incoming_call` 来电标识。兼容字段 `web_participants`、`web_incoming_call` 返回同一份数据。网页好友通话用 `user` 指定好友，来电标识原样传给 `web_join` 或 `web_decline` 的 `answer`。切到后台后浏览器可能限制采集或暂停通话。
-- 自 1.0.5 起，所有成员加入通话时必须声明 `"relay_only": true`。旧客户端无法加入，新客户端也会检查服务端响应中的同名字段。每个账号在同一房间只有一个席位，加入后操作前缀必须保持一致。跨端信令必须带上接收方当前的 `generation`。桌面端发出带 `description` 和 `seq` 的 SDP offer，网页应答时回传同一个 `seq`。双方使用 Opus 音频轨道传输麦克风，并通过 `echo/state` 数据通道同步开关麦。
+- 所有成员加入通话时必须声明 `"relay_only": true`。客户端也会检查服务端响应中的同名字段。每个账号在同一房间只有一个席位，加入后操作前缀必须保持一致。跨端信令必须带上接收方当前的 `generation`。桌面端发出带 `description` 和 `seq` 的 SDP offer，网页应答时回传同一个 `seq`。双方使用 Opus 音频轨道传输麦克风，并通过 `dusklink/state` 数据通道同步开关麦。
 
 ### 网页通话中继
 
-所有通话都经 4dm 服务端中继。浏览器使用内置 TURN，桌面端使用原生中继协议。两者共用原生 TCP 监听端口，默认是 `47830`，双击 `Start-Web.cmd` 启动时是 `47832`。无需另装 TURN 或开放 UDP 端口。服务端须为所有成员之间的媒体转发预留带宽，尤其是多人共享画面时。
+所有通话都经 Dusklink 服务端中继。浏览器使用内置 TURN，桌面端使用原生中继协议。两者共用原生 TCP 监听端口，默认是 `47830`，双击 `Start-Web.cmd` 启动时是 `47832`。无需另装 TURN 或开放 UDP 端口。服务端须为所有成员之间的媒体转发预留带宽，尤其是多人共享画面时。
 
 - 网页默认连接当前页面的主机名和服务端原生端口。对外提供服务时，除 HTTPS 网页入口外，还要让浏览器能通过 TCP 访问该中继端口。仅配置 HTTP 反向代理无法转发通话。
-- 如果公网主机名或端口不同，启动时添加 `--web-relay rtc.example.com:47830`，将该地址的 TCP 流量转发到同一个 4dm 进程。配置原生 `--tls-cert` 和 `--tls-key` 后，网页自动使用 `turns:`，证书需受浏览器信任并覆盖中继域名。未启用 TLS 时使用 `turn:`。旧的 `--web-ice FILE` 参数会被忽略并输出提示。
+- 如果公网主机名或端口不同，启动时添加 `--web-relay rtc.example.com:47830`，将该地址的 TCP 流量转发到同一个 Dusklink 进程。配置原生 `--tls-cert` 和 `--tls-key` 后，网页自动使用 `turns:`，证书需受浏览器信任并覆盖中继域名。未启用 TLS 时使用 `turn:`。旧的 `--web-ice FILE` 参数会被忽略并输出提示。
 - `web_join` 成功后返回 `turn` 对象，包含本次加入的 `generation`、临时密码 `credential` 和连接参数 `host`、`port`、`tls`。浏览器将自己的和对方的 `generation` 用英文句点拼接为用户名，设置 `iceTransportPolicy: "relay"` 和 `bundlePolicy: "max-bundle"`。中继只在同一通话内转发给指定成员，任一方离开后对应路由失效。请勿记录或分享凭据。
 
 ### 容器部署
 
-在源码仓库根目录运行 `docker compose up -d --build`。构建使用工作区的 Cargo.lock，只编译服务端。容器以 UID/GID 10001 运行，数据库在命名卷 `data` 的 `/data/4dm.sqlite3`。默认仅向宿主机回环地址发布端口，网页使用 8787，原生 TCP 使用 47830。设置反向代理时在 `command` 列表后追加 `"--web-origin", "https://chat.example.com"` 两个参数。
+在源码仓库根目录运行 `docker compose up -d --build`。构建使用工作区的 Cargo.lock，只编译服务端。容器以 UID/GID 10001 运行，数据库在命名卷 `data` 的 `/data/dusklink.sqlite3`。默认仅向宿主机回环地址发布端口，网页使用 8787，原生 TCP 使用 47830。设置反向代理时在 `command` 列表后追加 `"--web-origin", "https://chat.example.com"` 两个参数。
 
 已有 Linux amd64 离线镜像时，也可以单独启动。以下命令使用独立卷，和 Compose 二选一。
 
 ```sh
-docker load -i 4dm-server-linux-amd64.tar.gz
-docker run -d --name fourdm --init --restart unless-stopped \
+docker load -i dusklink-server-linux-amd64.tar.gz
+docker run -d --name dusklink --init --restart unless-stopped \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  -v fourdm-data:/data -p 127.0.0.1:47830:47830 -p 127.0.0.1:8787:8787 \
-  localhost/4dm-server:1.0.7 --web 0.0.0.0:8787
+  -v dusklink-data:/data -p 127.0.0.1:47830:47830 -p 127.0.0.1:8787:8787 \
+  localhost/dusklink-server:1.0.7 --web 0.0.0.0:8787
 ```
 
 Compose 停服备份示例（在仓库根目录执行）。
@@ -130,7 +128,7 @@ docker compose cp server:/data/. ./backup/
 docker compose start server
 ```
 
-先在受控环境注册账号。对外提供 TLS 服务时，在 `compose.yaml` 的 `server` 下为现有 `volumes` 追加只读证书目录，例如 `/etc/fourdm/certs:/certs:ro`。确保容器用户有权读取证书和私钥，并添加下列启动参数。随后将端口映射的 `127.0.0.1` 替换为预期监听的网卡地址，配置防火墙后执行 `docker compose up -d`。不要将私钥放在构建目录。
+先在受控环境注册账号。对外提供 TLS 服务时，在 `compose.yaml` 的 `server` 下为现有 `volumes` 追加只读证书目录，例如 `/etc/dusklink/certs:/certs:ro`。确保容器用户有权读取证书和私钥，并添加下列启动参数。随后将端口映射的 `127.0.0.1` 替换为预期监听的网卡地址，配置防火墙后执行 `docker compose up -d`。不要将私钥放在构建目录。
 
 ```yaml
     command: ["--tls-cert", "/certs/fullchain.pem", "--tls-key", "/certs/privkey.pem", "--no-register"]
@@ -141,19 +139,19 @@ docker compose start server
 服务端使用 `--tls-cert` 和 `--tls-key` 同时指定 PEM 证书链和未加密 PEM 私钥。证书链从服务端证书开始，后接中间证书。限制私钥的文件权限，证书续期后重启服务端。参数不完整或证书与密钥不匹配时启动失败。
 
 ```sh
-./target/release/4dm-server 0.0.0.0:47830 --db ./4dm.sqlite3 --tls-cert ./fullchain.pem --tls-key ./privkey.pem --no-register
+./target/release/dusklink-server 0.0.0.0:47830 --db ./dusklink.sqlite3 --tls-cert ./fullchain.pem --tls-key ./privkey.pem --no-register
 ```
 
-- 客户端填写 `tls://chat.example.com:47830`，使用证书覆盖的域名或 IP。客户端使用内置 WebPKI 根证书，可通过 `FOURDM_CA_FILE` 额外加载私有 CA 的 PEM 文件。验证失败时不会自动切换为明文。
+- 客户端填写 `tls://chat.example.com:47830`，使用证书覆盖的域名或 IP。客户端使用内置 WebPKI 根证书，可通过 `DUSKLINK_CA_FILE` 额外加载私有 CA 的 PEM 文件。验证失败时不会自动切换为明文。
 - 普通地址使用明文 TCP，限本机、可信局域网或受控加密隧道。TLS 端口只允许 TLS 1.3，使用原生 TCP 协议，不能直接接到仅处理 HTTP 的反向代理。
 - 默认允许账号注册。先在受控环境注册需要的账号，再用 `--no-register` 启动可禁止新增账号，已有账号仍可登录。社区邀请码只用于加入社区。服务端没有完善的防滥用和存储配额机制，请根据部署环境限制访问和请求频率。
 - 密码使用 Argon2 存储，登录令牌仅保存摘要。TLS 保护传输链路，服务端仍可读取消息、头像和附件。
 - 数据位置相对于**启动时的工作目录**。建议使用固定绝对路径。只启动一个服务端实例管理同一数据库，因为通话状态在本进程中。备份时先停服，保留数据库及同名 `-wal`、`-shm` 文件或使用 SQLite 在线备份接口。请限制文件访问并监控磁盘空间，当前没有自动附件清理。
-- 普通模式与 TLS 模式都通过服务器转发 WebRTC 数据报。旧版 ECH2 临时房间仅在普通模式下可用。
+- 普通模式与 TLS 模式都通过服务器转发 WebRTC 数据报。经典临时房间仅在普通模式下可用。
 
 ## TCP 请求格式
 
-每个请求新建一条 TCP 连接。TLS 模式先完成证书校验及 TLS 握手。发送 5 个字节 `45 43 48 32 03`，读取服务端返回的四个 ASCII 字节 `ECH2`。之后发送 4 字节无符号大端长度和对应字节数的 UTF-8 JSON。响应同样是 4 字节大端长度和一个 JSON 对象，随后服务端关闭本次连接。收发两端的 JSON 负载上限均为 12 MiB。应用应设置超时，循环读取完整帧，遇到提前断开或超长长度应中止处理。
+每个请求新建一条 TCP 连接。TLS 模式先完成证书校验及 TLS 握手。发送 5 个字节 `44 55 53 4B 03`，读取服务端返回的四个 ASCII 字节 `DUSK`。之后发送 4 字节无符号大端长度和对应字节数的 UTF-8 JSON。响应同样是 4 字节大端长度和一个 JSON 对象，随后服务端关闭本次连接。收发两端的 JSON 负载上限均为 12 MiB。应用应设置超时，循环读取完整帧，遇到提前断开或超长长度应中止处理。
 
 以下本机明文示例仅依赖 Python 标准库，调用 `hello` 检查版本。
 
@@ -173,8 +171,8 @@ def packet(sock, n):
 
 def rpc(request):
     with socket.create_connection(("127.0.0.1", 47830), timeout=12) as s:
-        s.sendall(b"ECH2\x03")
-        if packet(s, 4) != b"ECH2":
+        s.sendall(b"DUSK\x03")
+        if packet(s, 4) != b"DUSK":
             raise ValueError("协议不兼容")
         data = json.dumps(request, ensure_ascii=False).encode("utf-8")
         s.sendall(struct.pack(">I", len(data)) + data)
@@ -291,7 +289,7 @@ print(rpc({"op": "hello"}))
 
 支持限制的客户端在加入、轮询和发送信令时携带 `"voice_rules": true`。服务端拒绝不支持当前限制的客户端，网页端只需支持屏幕共享限制。桌面和网页客户端按加入与每次轮询返回的 `voice_restrictions` 更新媒体处理。服务端拒绝被禁用的网页屏幕共享信令。媒体由客户端编解码，服务端无法鉴别外部变声器或验证修改版客户端的麦克风音频来源。
 
-桌面端使用 `rtc_join` 返回的 `relay_ticket` 建立两个独立的 TCP 流或 TLS 流。票据只对应当前成员的本次通话，禁止记录或分享。发送流先发 `ECH2` 加字节 4，接收流用字节 5。收到 `ECH2` 后发送 32 个 ASCII 字节的票据，收到字节 1 表示绑定完成。每个方向只允许绑定一次。随后每帧为大端 8 字节用户 ID、大端 2 字节数据长度和最多 4096 字节的数据报。发送时 ID 是目标，接收时 ID 是服务端确认的来源。空帧用于保活。客户端仍需定期轮询信令。
+桌面端使用 `rtc_join` 返回的 `relay_ticket` 建立两个独立的 TCP 流或 TLS 流。票据只对应当前成员的本次通话，禁止记录或分享。发送流先发 `DUSK` 加字节 4，接收流用字节 5。收到 `DUSK` 后发送 32 个 ASCII 字节的票据，收到字节 1 表示绑定完成。每个方向只允许绑定一次。随后每帧为大端 8 字节用户 ID、大端 2 字节数据长度和最多 4096 字节的数据报。发送时 ID 是目标，接收时 ID 是服务端确认的来源。空帧用于保活。客户端仍需定期轮询信令。
 
 原生端的中继流断开时，在原通话的 `rtc_poll` 中附加 `"renew_relay": true`。服务端确认登录、访问权限和通话标识仍有效后，返回新的 `relay_ticket`，同时撤销旧票据和双向路由。客户端使用新票据重建两个流，继续处理该次轮询返回的成员和信令。普通轮询不会更换票据。旧服务端可能忽略此字段，未收到新票据时需手动重新加入。客户端不会通过自动发送 `rtc_join` 恢复已结束的通话。
 
@@ -307,17 +305,17 @@ print(rpc({"op": "hello"}))
 
 ## 验证
 
-可运行 `cargo build --locked --release -p fourdm-server` 后，在仓库根目录执行以下命令测量收件箱和私信查询。脚本会用临时数据库生成 10 万条频道消息和 10 万条私信，核对结果顺序及分页标志，输出预热后 9 次本机请求耗时的中位数。可在命令末尾追加另一份服务端程序的路径作对比。
+可运行 `cargo build --locked --release -p dusklink-server` 后，在仓库根目录执行以下命令测量收件箱和私信查询。脚本会用临时数据库生成 10 万条频道消息和 10 万条私信，核对结果顺序及分页标志，输出预热后 9 次本机请求耗时的中位数。可在命令末尾追加另一份服务端程序的路径作对比。
 
 ```powershell
 $env:PYTHONPATH = "extensions/examples"
-python server/tests/inbox_bench.py target/release/4dm-server.exe
+python server/tests/inbox_bench.py target/release/dusklink-server.exe
 ```
 
 服务端首次打开旧数据库时会为私信创建双向会话索引。历史记录较多时，这一步需要额外的启动时间和磁盘空间。
 
-网页端到端测试见 `server/tests/browser.cjs`。使用 Node.js 和可通过 `NODE_PATH` 加载的 playwright-core，设置 `CHROMIUM` 为本机 Chrome 或 Edge 路径后运行 `node server/tests/browser.cjs target/debug/4dm-server`，Windows 可在末尾加 `.exe`。测试使用独立内存库、两个浏览器上下文、模拟采集设备和手机尺寸视口。容器测试见 `server/tests/container_smoke.py`，只在专用测试卷执行。
+网页端到端测试见 `server/tests/browser.cjs`。使用 Node.js 和可通过 `NODE_PATH` 加载的 playwright-core，设置 `CHROMIUM` 为本机 Chrome 或 Edge 路径后运行 `node server/tests/browser.cjs target/debug/dusklink-server`，Windows 可在末尾加 `.exe`。测试使用独立内存库、两个浏览器上下文、模拟采集设备和手机尺寸视口。容器测试见 `server/tests/container_smoke.py`，只在专用测试卷执行。
 
-在仓库根目录运行 `cargo test --locked -p fourdm-server`。测试通过回环地址和临时数据库验证 API，覆盖六人语音频道的加入、互发信令、退出重连以及 17 人临时房间的名单同步和编号复用。测试不修改运行中的服务端数据，也不会调用麦克风或截取屏幕。
+在仓库根目录运行 `cargo test --locked -p dusklink-server`。测试通过回环地址和临时数据库验证 API，覆盖六人语音频道的加入、互发信令、退出重连以及 17 人临时房间的名单同步和编号复用。测试不修改运行中的服务端数据，也不会调用麦克风或截取屏幕。
 
-在桌面端开发环境安装 Node.js、`playwright-core` 和 Chrome 后，运行 `cargo test --locked -p fourdm browser_voice_round_trip -- --ignored --nocapture` 可测试跨端语音。也可设置 `CHROMIUM` 指向 Edge 或 Chromium 可执行文件。测试使用浏览器模拟麦克风，检查 Rust 端解码、音频回传、开关麦和退出重进。
+在桌面端开发环境安装 Node.js、`playwright-core` 和 Chrome 后，运行 `cargo test --locked -p dusklink browser_voice_round_trip -- --ignored --nocapture` 可测试跨端语音。也可设置 `CHROMIUM` 指向 Edge 或 Chromium 可执行文件。测试使用浏览器模拟麦克风，检查 Rust 端解码、音频回传、开关麦和退出重进。

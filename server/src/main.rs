@@ -1,20 +1,6 @@
 mod backup;
 
-use std::{
-    env, io,
-    net::TcpListener,
-    path::{Path, PathBuf},
-};
-
-fn default_database(dir: &Path) -> io::Result<PathBuf> {
-    let current = dir.join("4dm.sqlite3");
-    let legacy = dir.join("echo.sqlite3");
-    if !current.try_exists()? && legacy.try_exists()? {
-        Ok(legacy)
-    } else {
-        Ok(current)
-    }
-}
+use std::{env, io, net::TcpListener, path::PathBuf};
 
 fn main() -> io::Result<()> {
     let mut addr = None;
@@ -30,12 +16,12 @@ fn main() -> io::Result<()> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "4dm-server [IP:PORT] [--web IP:PORT [--web-origin https://HOST] [--web-relay HOST:PORT]] [--db FILE] [--no-register] [--tls-cert chain.pem --tls-key key.pem]  (default 127.0.0.1:47830, 4dm.sqlite3)\n4dm-server --db FILE --backup-to NEW_FILE\n4dm-server --version"
+                    "dusklink-server [IP:PORT] [--web IP:PORT [--web-origin https://HOST] [--web-relay HOST:PORT]] [--db FILE] [--no-register] [--tls-cert chain.pem --tls-key key.pem]  (default 127.0.0.1:47830, dusklink.sqlite3)\ndusklink-server --db FILE --backup-to NEW_FILE\ndusklink-server --version"
                 );
                 return Ok(());
             }
             "--version" | "-V" => {
-                println!("4dm-server {}", env!("CARGO_PKG_VERSION"));
+                println!("dusklink-server {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--backup-to" if backup.is_none() => {
@@ -101,11 +87,8 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     let listener = TcpListener::bind(addr.as_deref().unwrap_or("127.0.0.1:47830"))?;
-    let db = match db {
-        Some(path) => path,
-        None => default_database(Path::new(""))?,
-    };
-    let mut server = fourdm_server::Server::open_with_registration(&db, registration)?;
+    let db = db.unwrap_or_else(|| PathBuf::from("dusklink.sqlite3"));
+    let mut server = dusklink_server::Server::open_with_registration(&db, registration)?;
     let mode = match (cert, key) {
         (Some(cert), Some(key)) => {
             server = server.with_tls(&cert, &key)?;
@@ -120,7 +103,7 @@ fn main() -> io::Result<()> {
         }
     };
     println!(
-        "4dm Server listening on {}. Database {}. {mode}. Registration enabled: {registration}. Ctrl+C to stop.",
+        "Dusklink Server listening on {}. Database {}. {mode}. Registration enabled: {registration}. Ctrl+C to stop.",
         listener.local_addr()?,
         db.display()
     );
@@ -133,18 +116,4 @@ fn main() -> io::Result<()> {
         ));
     }
     server.run(listener)
-}
-
-#[test]
-fn prefer_current_database_and_reuse_existing_legacy_data() {
-    let dir = env::temp_dir().join(format!("4dm-{}", uuid::Uuid::new_v4()));
-    let current = dir.join("4dm.sqlite3");
-    let legacy = dir.join("echo.sqlite3");
-    std::fs::create_dir(&dir).unwrap();
-    assert_eq!(default_database(&dir).unwrap(), current);
-    std::fs::write(&legacy, []).unwrap();
-    assert_eq!(default_database(&dir).unwrap(), legacy);
-    std::fs::write(&current, []).unwrap();
-    assert_eq!(default_database(&dir).unwrap(), current);
-    std::fs::remove_dir_all(dir).unwrap();
 }

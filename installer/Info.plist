@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>ru.4dm.desktop</string>
-  <key>CFBundleName</key><string>4dm</string>
-  <key>CFBundleExecutable</key><string>4dm</string>
-  <key>CFBundleIconFile</key><string>4dm.icns</string>
+  <key>CFBundleIdentifier</key><string>io.github.dusklink.desktop</string>
+  <key>CFBundleName</key><string>Dusklink</string>
+  <key>CFBundleExecutable</key><string>dusklink</string>
+  <key>CFBundleIconFile</key><string>dusklink.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>

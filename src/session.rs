@@ -19,7 +19,7 @@ mod store {
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
-    const SERVICE: &str = "4dm/session";
+    const SERVICE: &str = "Dusklink/session";
     fn account(addr: &str) -> String {
         format!("{:x}", Sha256::digest(addr.as_bytes()))
     }
@@ -43,7 +43,7 @@ mod store {
     use windows_sys::Win32::Security::Credentials::*;
 
     fn target(addr: &str) -> Vec<u16> {
-        format!("4dm/session/{:x}", Sha256::digest(addr.as_bytes()))
+        format!("Dusklink/session/{:x}", Sha256::digest(addr.as_bytes()))
             .encode_utf16()
             .chain([0])
             .collect()
@@ -136,7 +136,7 @@ mod tests {
             ..Default::default()
         };
         assert!(load(&base.addr).is_none());
-        let server = fourdm_server::Server::open(std::path::Path::new(":memory:")).unwrap();
+        let server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
         let worker = std::thread::spawn(move || {
             for socket in listener.incoming().take(4) {
                 server.accept(socket.unwrap());

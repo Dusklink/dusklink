@@ -1,6 +1,6 @@
 //! End-to-end tests use an isolated loopback listener and a fresh DB per test.
-use fourdm_server::Server;
-use fourdm_server::protocol::{self, Packet};
+use dusklink_server::Server;
+use dusklink_server::protocol::{self, Packet};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -17,7 +17,7 @@ use std::{
 struct Database(PathBuf);
 impl Database {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("4dm-{}.sqlite3", uuid::Uuid::new_v4())))
+        Self(std::env::temp_dir().join(format!("dusklink-{}.sqlite3", uuid::Uuid::new_v4())))
     }
 }
 impl Drop for Database {
@@ -65,10 +65,10 @@ impl Running {
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         socket.set_nodelay(true).unwrap();
-        socket.write_all(b"ECH2\x03").unwrap();
+        socket.write_all(b"DUSK\x03").unwrap();
         let mut buf = [0; 4];
         socket.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"ECH2");
+        assert_eq!(&buf, b"DUSK");
         socket
             .write_all(&(bytes.len() as u32).to_be_bytes())
             .unwrap();
@@ -133,7 +133,8 @@ fn enter_room(
     } else {
         protocol::CREATE
     };
-    socket.write_all(&[b'E', b'C', b'H', b'2', action]).unwrap();
+    socket.write_all(protocol::MAGIC).unwrap();
+    socket.write_all(&[action]).unwrap();
     let mut magic = [0; 4];
     socket.read_exact(&mut magic).unwrap();
     assert_eq!(&magic, protocol::MAGIC);
@@ -320,7 +321,7 @@ fn custom_community_invites() {
 
 #[test]
 fn community_edits_check_each_permission_and_keep_channel_history() {
-    use fourdm_server::social::permissions as p;
+    use dusklink_server::social::permissions as p;
     let db = Database::new();
     let s = Running::start(&db.0);
     let owner = s.register("社区所有者");
@@ -502,7 +503,7 @@ fn community_roles_attachments_and_private_messages() {
 
 #[test]
 fn voice_rules_are_channel_scoped_persistent_and_apply_to_live_calls() {
-    use fourdm_server::social::voice_rules::{EFFECTS, SCREEN, SYSTEM};
+    use dusklink_server::social::voice_rules::{EFFECTS, SCREEN, SYSTEM};
     let db = Database::new();
     let s = Running::start(&db.0);
     let owner = s.register("频道所有者");
@@ -1084,7 +1085,7 @@ fn avatars_and_presence_follow_membership_and_logout() {
 
 #[test]
 fn scoped_permissions_persist_and_revoke_active_voice() {
-    use fourdm_server::social::permissions as p;
+    use dusklink_server::social::permissions as p;
     let db = Database::new();
     let s = Running::start(&db.0);
     let owner = s.register("组主");
@@ -1545,7 +1546,7 @@ fn live_backup_restores_data_without_sessions_and_never_overwrites() {
     let source = dir.path().join("live.sqlite3");
     let dest = dir.path().join("备份.sqlite3");
     let backup = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_4dm-server"))
+        std::process::Command::new(env!("CARGO_BIN_EXE_dusklink-server"))
             .current_dir(dir.path())
             .args(["--db", "live.sqlite3", "--backup-to", "备份.sqlite3"])
             .output()

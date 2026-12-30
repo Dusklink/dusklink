@@ -4,15 +4,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const PRESET: &str = match option_env!("FOURDM_SERVER_ADDR") {
+pub const PRESET: &str = match option_env!("DUSKLINK_SERVER_ADDR") {
     Some(addr) => addr,
-    None => match option_env!("ECHO_SERVER_ADDR") {
-        Some(addr) => addr,
-        None => "",
-    },
+    None => "",
 };
 
-pub const FIXED_SETUP: Option<&str> = match option_env!("FOURDM_FIXED_SETUP") {
+pub const FIXED_SETUP: Option<&str> = match option_env!("DUSKLINK_FIXED_SETUP") {
     Some(name) if !name.is_empty() => {
         assert!(
             !PRESET.is_empty(),
@@ -31,11 +28,11 @@ pub fn connection_address(input: &str) -> String {
 fn profile() -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     return env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Library/Application Support"))
+        .map(|home| PathBuf::from(home).join("Library/Application Support/Dusklink"))
         .ok_or(io::ErrorKind::NotFound.into());
     #[cfg(not(target_os = "macos"))]
     env::var_os("APPDATA")
-        .map(PathBuf::from)
+        .map(|base| PathBuf::from(base).join("Dusklink"))
         .ok_or(io::ErrorKind::NotFound.into())
 }
 
@@ -45,7 +42,7 @@ pub fn log_voice(event: &str) {
     if !cfg!(test)
         && let Ok(root) = profile()
     {
-        let _ = append_voice_log(&root.join("4dm"), event);
+        let _ = append_voice_log(&root, event);
     }
 }
 
@@ -62,14 +59,6 @@ fn append_voice_log(dir: &Path, event: &str) -> io::Result<()> {
         .open(path)?;
     writeln!(file, "{} {event}", jiff::Timestamp::now())
 }
-fn read_setting(root: &Path, name: &str) -> io::Result<String> {
-    match fs::read_to_string(root.join("4dm").join(name)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            fs::read_to_string(root.join("EchoRoom").join(name))
-        }
-        result => result,
-    }
-}
 fn choose(saved: Option<String>, preset: &str) -> (String, bool) {
     if let Some(s) = saved
         && !s.trim().is_empty()
@@ -84,7 +73,9 @@ pub fn load() -> (String, bool) {
         return (PRESET.trim().into(), false);
     }
     choose(
-        profile().and_then(|p| read_setting(&p, "server.txt")).ok(),
+        profile()
+            .and_then(|p| fs::read_to_string(p.join("server.txt")))
+            .ok(),
         PRESET,
     )
 }
@@ -96,13 +87,13 @@ fn save_at(path: &Path, addr: &str) -> io::Result<()> {
 }
 pub fn automatic_updates(default: bool) -> bool {
     profile()
-        .and_then(|p| fs::read_to_string(p.join("4dm/updates.txt")))
+        .and_then(|p| fs::read_to_string(p.join("updates.txt")))
         .map(|s| s.trim() == "on")
         .unwrap_or(default)
 }
 pub fn save_updates(on: bool) -> io::Result<()> {
     save_at(
-        &profile()?.join("4dm/updates.txt"),
+        &profile()?.join("updates.txt"),
         if on { "on" } else { "off" },
     )
 }
@@ -119,7 +110,7 @@ pub enum CloseAction {
 impl CloseAction {
     pub fn load() -> Self {
         profile()
-            .map(|root| Self::load_at(&root.join("4dm/close.json")))
+            .map(|root| Self::load_at(&root.join("close.json")))
             .unwrap_or_default()
     }
 
@@ -132,7 +123,7 @@ impl CloseAction {
 
     pub fn save(self) -> io::Result<()> {
         save_at(
-            &profile()?.join("4dm/close.json"),
+            &profile()?.join("close.json"),
             &serde_json::to_string(&self)?,
         )
     }
@@ -142,7 +133,7 @@ pub fn save(addr: &str) -> io::Result<()> {
     if FIXED {
         return Ok(());
     }
-    save_at(&profile()?.join("4dm/server.txt"), addr)
+    save_at(&profile()?.join("server.txt"), addr)
 }
 
 // The endpoint and signed-in user together identify the peer ID namespace.
@@ -158,7 +149,7 @@ impl Voice {
     fn path(root: &Path, addr: &str, user: i64) -> PathBuf {
         use sha2::{Digest, Sha256};
         let server = Sha256::digest(addr.as_bytes());
-        root.join(format!("4dm/voice/{server:x}/{user}.json"))
+        root.join(format!("voice/{server:x}/{user}.json"))
     }
     fn load_at(path: &Path) -> Self {
         let mut v: Self = fs::read(path)
@@ -186,7 +177,7 @@ impl Voice {
 
 pub fn load_keys() -> crate::keys::Bindings {
     profile()
-        .and_then(|root| read_setting(&root, "keys.json"))
+        .and_then(|root| fs::read_to_string(root.join("keys.json")))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .filter(crate::keys::Bindings::valid)
@@ -194,7 +185,7 @@ pub fn load_keys() -> crate::keys::Bindings {
 }
 pub fn save_keys(keys: &crate::keys::Bindings) -> io::Result<()> {
     save_at(
-        &profile()?.join("4dm/keys.json"),
+        &profile()?.join("keys.json"),
         &serde_json::to_string_pretty(keys)?,
     )
 }
@@ -207,7 +198,7 @@ pub struct Sound {
     pub volumes: [u16; 3],
     pub effects: [bool; 3],
     pub quality: usize,
-    pub noise_mode: fourdm_audio::NoiseMode,
+    pub noise_mode: dusklink_audio::NoiseMode,
     pub preset: u8,
     pub bypass: bool,
     pub pitch: i8,
@@ -222,7 +213,7 @@ impl Default for Sound {
             volumes: [100; 3],
             effects: [true; 3],
             quality: 1,
-            noise_mode: fourdm_audio::NoiseMode::Smart,
+            noise_mode: dusklink_audio::NoiseMode::Smart,
             preset: 0,
             bypass: false,
             pitch: 0,
@@ -232,11 +223,11 @@ impl Default for Sound {
     }
 }
 impl Sound {
-    pub fn effect(&self) -> fourdm_audio::Effect {
+    pub fn effect(&self) -> dusklink_audio::Effect {
         if self.bypass {
-            return fourdm_audio::Effect::default();
+            return dusklink_audio::Effect::default();
         }
-        fourdm_audio::Effect::new(self.preset, self.pitch, self.mix)
+        dusklink_audio::Effect::new(self.preset, self.pitch, self.mix)
     }
     fn parse(contents: &str) -> Self {
         let mut sound: Self = serde_json::from_str(contents).unwrap_or_default();
@@ -253,13 +244,13 @@ impl Sound {
     }
     pub fn load() -> Self {
         profile()
-            .and_then(|p| read_setting(&p, "audio.json"))
+            .and_then(|p| fs::read_to_string(p.join("audio.json")))
             .map(|s| Self::parse(&s))
             .unwrap_or_default()
     }
     pub fn save(&self) -> io::Result<()> {
         save_at(
-            &profile()?.join("4dm/audio.json"),
+            &profile()?.join("audio.json"),
             &serde_json::to_string_pretty(self)?,
         )
     }
@@ -322,24 +313,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_preferences_are_read_per_file_without_overwriting_them() {
-        let root = env::temp_dir().join(format!("4dm-{}", uuid::Uuid::new_v4()));
-        let old = root.join("EchoRoom/server.txt");
-        save_at(&old, "old:123").unwrap();
-        save_at(&root.join("EchoRoom/audio.json"), "{}").unwrap();
-        assert_eq!(read_setting(&root, "server.txt").unwrap(), "old:123");
-        save_at(&root.join("4dm/server.txt"), "new:456").unwrap();
-        assert_eq!(read_setting(&root, "server.txt").unwrap(), "new:456");
-        assert_eq!(read_setting(&root, "audio.json").unwrap(), "{}");
-        assert_eq!(fs::read_to_string(old).unwrap(), "old:123");
-        fs::remove_dir_all(root).unwrap();
+    fn profile_is_scoped_to_dusklink() {
+        let dir = profile().unwrap();
+        assert!(dir.ends_with("Dusklink"));
+        assert!(Voice::path(&dir, "localhost:47830", 1).starts_with(dir.join("voice")));
     }
+
     #[test]
     fn sound_preferences_preserve_unicode_and_bound_values() {
         let mut sound = Sound::parse(r#"{"input":"耳机","volumes":[0,155,450],"quality":999}"#);
         assert_eq!(sound.volumes, [0, 155, 200]);
         assert_eq!(sound.quality, 7);
-        assert_eq!(sound.noise_mode, fourdm_audio::NoiseMode::Smart);
+        assert_eq!(sound.noise_mode, dusklink_audio::NoiseMode::Smart);
         assert!(!sound.effect().active());
         sound.preset = 3;
         sound.pitch = -6;
@@ -355,7 +340,7 @@ mod tests {
     }
     #[test]
     fn old_audio_settings_use_smart_without_enabling_disabled_effects() {
-        use fourdm_audio::NoiseMode;
+        use dusklink_audio::NoiseMode;
         let mut prefs = Sound::parse(r#"{"ai":false,"effects":[false,true,false],"input":"USB"}"#);
         assert_eq!(prefs.noise_mode, NoiseMode::Smart);
         assert_eq!(prefs.effects, [false, true, false]);
@@ -382,7 +367,7 @@ mod tests {
             choose(None, " chat.local:47830 "),
             ("chat.local:47830".into(), false)
         );
-        let path = env::temp_dir().join(format!("4dm-{}.txt", uuid::Uuid::new_v4()));
+        let path = env::temp_dir().join(format!("dusklink-{}.txt", uuid::Uuid::new_v4()));
         save_at(&path, "old:47830").unwrap();
         save_at(&path, "new:47830").unwrap();
         assert_eq!(

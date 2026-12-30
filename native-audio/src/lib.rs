@@ -1,4 +1,4 @@
-//! 4dm's native voice engine. The wire format is one raw 20 ms Opus packet,
+//! Dusklink's native voice engine. The wire format is one raw 20 ms Opus packet,
 //! 48 kHz mono. The caller owns signaling and the transport.
 mod classic;
 pub use classic::ClassicAudio;
@@ -967,7 +967,7 @@ impl Audio {
         let classic = self.classic.as_ref().map(Arc::downgrade);
         played.lock().unwrap().reference.clear();
         std::thread::Builder::new()
-            .name("4dm-opus".into())
+            .name("dusklink-opus".into())
             .stack_size(4 * 1024 * 1024)
             .spawn(move || {
                 let mut dsp = match Voice::new(flags.load(Ordering::Relaxed), gain) {
@@ -1055,7 +1055,7 @@ impl Audio {
         let (encoded, packets) = mpsc::sync_channel(5);
         let mut encoder = music_encoder()?;
         std::thread::Builder::new()
-            .name("4dm-loopback".into())
+            .name("dusklink-loopback".into())
             .stack_size(4 * 1024 * 1024)
             .spawn(move || {
                 let mut frame = [0.; SAMPLES];

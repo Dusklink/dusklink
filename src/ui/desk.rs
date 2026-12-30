@@ -14,15 +14,15 @@ use station::{Station, entrance};
 mod updates;
 use chat::{History, unread, unread_badge};
 use collections::Collection;
-use fourdm_server::social::{permissions as perm, voice_rules};
+use dusklink_server::social::{permissions as perm, voice_rules};
 mod voice;
 use super::*;
 use crate::call::Command;
 use crate::{call::Call, client::Client};
 use base64::{Engine, engine::general_purpose::STANDARD};
 #[cfg(windows)]
-use fourdm_extensions::Overlay;
-use fourdm_extensions::Plugins;
+use dusklink_extensions::Overlay;
+use dusklink_extensions::Plugins;
 use serde_json::{Value as V, json};
 use std::path::PathBuf;
 
@@ -218,7 +218,6 @@ pub struct Desk {
     keys: crate::keys::Keys,
     talk_delays: [Entity<component::slider::SliderState>; 2],
     file: Option<PathBuf>,
-    avatars: [Picture; 4],
     station: Station,
     motion: motion::Motion,
     section: Section,
@@ -344,20 +343,6 @@ impl Desk {
             }
         })
         .detach();
-        let sheet = image::load_from_memory(include_bytes!("../../assets/avatars.png")).unwrap();
-        let side = sheet.width() / 2;
-        let avatars = std::array::from_fn(|i| {
-            picture(
-                sheet
-                    .crop_imm(
-                        i as u32 % 2 * side + 6,
-                        i as u32 / 2 * side + 6,
-                        side - 12,
-                        side - 12,
-                    )
-                    .thumbnail(128, 128),
-            )
-        });
         let mut plugin_error = String::new();
         let plugins = Plugins::load().unwrap_or_else(|e| {
             plugin_error = e;
@@ -389,7 +374,6 @@ impl Desk {
             talk_delays: shortcuts::delay_sliders(&keys.bindings, cx),
             keys,
             file: None,
-            avatars,
             scroll: ScrollHandle::new(),
             pages: vec![],
             history: History::default(),
@@ -861,7 +845,7 @@ impl Desk {
     }
     fn logout(&mut self) {
         if crate::session::forget(&self.client.addr).is_err() {
-            self.notify("无法清除凭据，请在系统凭据管理器或钥匙串中移除 4dm 登录");
+            self.notify("无法清除凭据，请在系统凭据管理器或钥匙串中移除 Dusklink 登录");
         }
         let client = self.client.clone();
         std::thread::spawn(move || {
@@ -1146,7 +1130,13 @@ fn label_role(role: &str) -> &'static str {
     }
 }
 fn section() -> Div {
-    row().h(px(63.)).flex_shrink_0().gap(px(10.)).px(px(17.))
+    row()
+        .h(px(58.))
+        .flex_shrink_0()
+        .gap(px(10.))
+        .px(px(17.))
+        .border_b_1()
+        .border_color(rgba(LINE))
 }
 fn initials(name: &str) -> String {
     name.chars()
@@ -1156,46 +1146,43 @@ fn initials(name: &str) -> String {
 }
 
 impl Desk {
-    fn avatar(&self, n: Id, size: f32) -> impl IntoElement + use<> {
-        img(self
-            .data
-            .portraits
-            .get(&n)
-            .map(|(_, img)| img)
-            .unwrap_or(&self.avatars[(n.saturating_sub(1) as usize) % 4])
-            .clone())
-        .size(px(size))
-        .rounded_full()
-        .flex_shrink_0()
+    fn avatar(&self, user: Id, name: &str, size: f32) -> Div {
+        let circle = row()
+            .size(px(size))
+            .flex_shrink_0()
+            .justify_center()
+            .rounded_full();
+        if let Some((_, photo)) = self.data.portraits.get(&user) {
+            return circle.child(img(photo.clone()).size_full().rounded_full());
+        }
+        let index = user.saturating_sub(1) as usize % COLORS.len();
+        let circle = circle
+            .bg(rgb(TINT[index]))
+            .border_1()
+            .border_color(rgba(LINE));
+        if name.is_empty() {
+            circle.child(icon("user", size * 0.46, SOFT))
+        } else {
+            circle.child(bold(initials(name), size * 0.39, COLORS[index]))
+        }
     }
     fn signin(&self, size: Size<Pixels>, cx: &mut Context<Self>) -> Div {
         let is_addr = self.page == Page::Address;
         let register = self.page == Page::Register;
-        let (title, label, ico) = match self.page {
-            Page::Address => ("连接服务器", "连接服务器", "server"),
-            Page::Register => ("创建账号", "注册并进入", "user-plus"),
-            _ => ("欢迎回来", "登录 4dm", "audio-lines"),
+        let (title, label) = match self.page {
+            Page::Address => ("连接服务器", "连接服务器"),
+            Page::Register => ("创建账号", "注册并进入"),
+            _ => ("登录社区", "登录 Dusklink"),
         };
-        let mut form = col()
-            .w(px(372.))
-            .gap(px(16.))
-            .child(
-                row()
-                    .size(px(50.))
-                    .rounded(px(15.))
-                    .bg(rgb(SELECTED))
-                    .justify_center()
-                    .child(icon(ico, 25., ACCENT)),
-            )
-            .child(
-                row()
-                    .child(bold(title, 29., WHITE))
-                    .child(fill())
-                    .child(close::settings_button(&self.close_settings)),
-            );
+        let mut form = col().w(px(372.)).gap(px(16.)).child(
+            row()
+                .child(bold(title, 26., WHITE))
+                .child(fill())
+                .child(close::settings_button(&self.close_settings)),
+        );
         if is_addr {
             form = form
-                .child(text("输入 4dm 服务端地址，进入你的社区。", 15., LIGHT).mb(px(14.)))
+                .child(text("输入 Dusklink 服务端地址，进入你的社区。", 15., LIGHT).mb(px(14.)))
                 .child(server_field(
                     &self.address,
                     self.busy,
@@ -1343,8 +1330,10 @@ impl Desk {
             servers = servers.child(
                 button(("server", n as usize))
                     .size(px(45.))
-                    .rounded(px(if chosen { 13. } else { 23. }))
-                    .bg(rgb(if chosen { SELECTED } else { TINT[index] }))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(if chosen { rgb(FOCUS) } else { rgba(LINE) })
+                    .bg(rgb(if chosen { PRIMARY } else { TINT[index] }))
                     .child(bold(
                         initials(&name),
                         17.,
@@ -1370,9 +1359,11 @@ impl Desk {
             .map(|v| unread(v) + (v["status"] == "incoming") as i64)
             .sum::<i64>();
         col()
-            .w(px(76.))
+            .w(px(68.))
+            .border_r_1()
+            .border_color(rgba(LINE))
             .h_full()
-            .bg(rgb(0x0e1124))
+            .bg(rgb(BG))
             .flex_shrink_0()
             .items_center()
             .py(px(17.))
@@ -1380,9 +1371,7 @@ impl Desk {
             .child(
                 button("home")
                     .size(px(45.))
-                    .bg(rgb(PRIMARY))
-                    .rounded(px(14.))
-                    .child(bars(WHITE))
+                    .child(app_icon().size(px(28.)))
                     .relative()
                     .when(direct > 0, |b| {
                         b.child(
@@ -1403,7 +1392,7 @@ impl Desk {
                         .size(px(45.))
                         .rounded_full()
                         .bg(rgb(SELECTED))
-                        .child(icon("plus", 22., ACCENT))
+                        .child(icon("plus", 20., LIGHT))
                         .tooltip(|w, c| {
                             component::tooltip::Tooltip::new("创建或加入社区").build(w, c)
                         })
@@ -1479,15 +1468,15 @@ impl Desk {
                 for ch in d.channels.iter().filter(|c| c["kind"] == kind) {
                     let n = id(ch);
                     let selected = n == d.target;
-                    let fg = if selected { ACCENT } else { LIGHT };
+                    let fg = if selected { WHITE } else { LIGHT };
                     area = area.child(
                         quiet_button(("ch", n as usize))
                             .h(px(40.))
                             .justify_start()
                             .px(px(11.))
                             .gap(px(10.))
-                            .when(selected, |s| s.bg(rgb(SELECTED)))
-                            .child(icon(glyph, 17., fg))
+                            .when(selected, |s| s.bg(rgb(TINT[0])))
+                            .child(icon(glyph, 17., if selected { ACCENT } else { fg }))
                             .child(bold(st(ch, "name"), 14., fg).truncate().flex_1())
                             .when(unread(ch) > 0, |b| b.child(unread_badge(unread(ch))))
                             .when(!selected && self.history.has_draft(server, n, None), |b| {
@@ -1516,18 +1505,15 @@ impl Desk {
                     );
                     if let Some(peers) = ch["participants"].as_array() {
                         for peer in peers.iter().filter_map(V::as_i64) {
+                            let name = st(find(&d.members, peer), "name");
                             area = area.child(
                                 row()
                                     .ml(px(29.))
                                     .flex_shrink_0()
                                     .h(px(27.))
                                     .gap(px(8.))
-                                    .child(self.avatar(peer, 22.))
-                                    .child(
-                                        text(st(find(&d.members, peer), "name"), 13., LIGHT)
-                                            .flex_1()
-                                            .truncate(),
-                                    )
+                                    .child(self.avatar(peer, &name, 22.))
+                                    .child(text(name, 13., LIGHT).flex_1().truncate())
                                     .child(icon("headphones", 14., MINT))
                                     .pr(px(10.)),
                             );
@@ -1537,7 +1523,7 @@ impl Desk {
             }
         } else {
             header = header
-                .child(bold("4dm", 21., WHITE))
+                .child(bold("Dusklink", 21., WHITE))
                 .child(fill())
                 .child(badge("个人空间", ACCENT, SELECTED));
             area = area
@@ -1548,7 +1534,7 @@ impl Desk {
                         .px(px(11.))
                         .gap(px(10.))
                         .when(d.target == 0, |r| r.bg(rgb(SELECTED)))
-                        .child(icon("users", 18., MINT))
+                        .child(icon("users", 18., LIGHT))
                         .child(bold("好友", 14., WHITE))
                         .on_click(cx.listener(|s, _, w, cx| s.select(0, 0, w, cx))),
                 )
@@ -1583,6 +1569,8 @@ impl Desk {
         }
         let mut side = col()
             .w(px(226.))
+            .border_r_1()
+            .border_color(rgba(LINE))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(PANEL))
@@ -1596,7 +1584,11 @@ impl Desk {
                 .h(px(74.))
                 .px(px(15.))
                 .gap(px(11.))
-                .child(self.avatar(id(&self.user), 37.))
+                .child(self.avatar(
+                    id(&self.user),
+                    self.user["name"].as_str().unwrap_or_default(),
+                    37.,
+                ))
                 .child(
                     col()
                         .flex_1()
@@ -1624,7 +1616,7 @@ impl Desk {
                     #[cfg(windows)]
                     let row = row.child(
                         tool("overlay", "gamepad-2", "游戏浮窗")
-                            .when(self.overlay.is_some(), |s| s.bg(rgb(0x336253)))
+                            .when(self.overlay.is_some(), |s| s.bg(rgb(SELECTED)))
                             .on_click(cx.listener(|s, _, _, cx| s.toggle_overlay(cx))),
                     );
                     row
@@ -1704,7 +1696,7 @@ impl Desk {
         if self.overlay.take().is_none() {
             match Overlay::start() {
                 Ok(o) => {
-                    o.update("4dm", &[]);
+                    o.update("Dusklink", &[]);
                     self.notify(format!("浮窗已开启 · {}", o.shortcuts()));
                     self.overlay = Some(o);
                     self.update_overlay();
@@ -1751,6 +1743,8 @@ impl Desk {
         }
         col()
             .w(px(215.))
+            .border_l_1()
+            .border_color(rgba(LINE))
             .h_full()
             .flex_shrink_0()
             .bg(rgb(PANEL))
@@ -2176,7 +2170,7 @@ impl Desk {
                 body = body.child(self.quotation(&message["reply"], cx));
             }
             if !st(message, "text").is_empty() {
-                body = body.child(text(st(message, "text"), 15., 0xe3e6ec));
+                body = body.child(text(st(message, "text"), 15., LIGHT));
             }
             if let Some(file) = message["file"].as_i64() {
                 let filename = st(message, "filename");
@@ -2189,7 +2183,7 @@ impl Desk {
                             .px(px(12.))
                             .child(icon("paperclip", 16., LIGHT))
                             .child(text(filename.clone(), 14., WHITE).truncate())
-                            .child(icon("download", 17., MINT))
+                            .child(icon("download", 17., ACCENT))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.download(file, filename.clone(), cx)
                             })),
@@ -2217,8 +2211,8 @@ impl Desk {
                             .h(px(28.))
                             .px(px(9.))
                             .bg(rgb(SELECTED))
-                            .child(icon("messages-square", 14., MINT))
-                            .child(bold(label, 12., MINT))
+                            .child(icon("messages-square", 14., ACCENT))
+                            .child(bold(label, 12., ACCENT))
                             .on_click(cx.listener(move |s, _, w, cx| s.open_thread(mid, w, cx))),
                     ),
                 );
@@ -2230,11 +2224,11 @@ impl Desk {
                 .px(px(8.))
                 .rounded(px(9.))
                 .when(self.history.focus != Some(mid), |r| {
-                    r.hover(|r| r.bg(rgba(0x969fff12)))
+                    r.hover(|r| r.bg(rgba(0xffffff0a)))
                 })
                 .flex_shrink_0()
                 .gap(px(13.))
-                .child(self.avatar(sender, 39.))
+                .child(self.avatar(sender, message["name"].as_str().unwrap_or_default(), 39.))
                 .child(body)
                 .when(self.history.focus == Some(mid), |r| {
                     r.bg(rgb(SELECTED)).rounded(px(9.)).py(px(9.))
@@ -2319,8 +2313,10 @@ impl Desk {
                     .mx(px(20.))
                     .my(px(17.))
                     .px(px(10.))
-                    .rounded(px(16.))
-                    .bg(rgb(BUTTON))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(rgba(LINE))
+                    .bg(rgb(SURFACE))
                     .gap(px(8.))
                     .flex_shrink_0()
                     .when(d.can(perm::UPLOAD), |r| {
@@ -2349,12 +2345,12 @@ impl Desk {
                             .size(px(36.))
                             .justify_center()
                             .rounded(px(11.))
-                            .bg(rgb(if ready { PRIMARY } else { 0x393f62 }))
-                            .child(icon("arrow-up", 20., if ready { WHITE } else { SOFT }))
+                            .bg(rgb(if ready { PRIMARY } else { SELECTED }))
+                            .child(icon("arrow-up", 20., if ready { ON_PRIMARY } else { SOFT }))
                             .when(ready, |b| {
                                 b.cursor_pointer()
-                                    .hover(|b| b.bg(rgb(0x766dff)))
-                                    .active(|b| b.bg(rgb(0x5445ca)))
+                                    .hover(|b| b.bg(rgb(PRIMARY_HOVER)))
+                                    .active(|b| b.bg(rgb(PRIMARY_PRESSED)))
                                     .on_click(cx.listener(|s, _, w, cx| {
                                         s.send(w, cx);
                                         cx.notify();
@@ -2560,7 +2556,7 @@ impl Desk {
                 card = card.child(
                     row()
                         .gap(px(12.))
-                        .child(self.avatar(n, 42.))
+                        .child(self.avatar(n, &name, 42.))
                         .child(bold(name.clone(), 16., WHITE).truncate())
                         .child(badge(groups::member_label(member), ACCENT, SELECTED)),
                 );
@@ -2745,14 +2741,18 @@ impl Render for Desk {
             .text_color(rgb(WHITE))
             .bg(rgb(BG))
             .child(
-                TitleBar::new().bg(rgb(0x11142a)).border_0().child(
-                    row()
-                        .gap(px(9.))
-                        .pl(px(6.))
-                        .child(app_icon())
-                        .child(text("4dm  社区", 12., WHITE))
-                        .child(badge(env!("CARGO_PKG_VERSION"), LIGHT, BUTTON)),
-                ),
+                TitleBar::new()
+                    .bg(rgb(PANEL))
+                    .border_b_1()
+                    .border_color(rgba(LINE))
+                    .child(
+                        row()
+                            .gap(px(9.))
+                            .pl(px(6.))
+                            .child(app_icon())
+                            .child(text("Dusklink  社区", 12., WHITE))
+                            .child(badge(env!("CARGO_PKG_VERSION"), LIGHT, BUTTON)),
+                    ),
             );
         let preferences = matches!(
             self.modal,
@@ -2800,7 +2800,7 @@ impl Render for Desk {
                 let peer = id(caller);
                 let ring = st(caller, "incoming_call");
                 let decline = chip("decline-call", "phone-off", "拒绝")
-                    .bg(rgb(0x733747))
+                    .bg(rgb(DANGER))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         let req = json!({"op":"rtc_decline","user":peer,"answer":ring,
                             "session":uuid::Uuid::new_v4().simple().to_string()});
@@ -2815,8 +2815,8 @@ impl Render for Desk {
                         .flex_shrink_0()
                         .px(px(20.))
                         .gap(px(12.))
-                        .bg(rgb(0x1b3b33))
-                        .child(self.avatar(peer, 35.))
+                        .bg(rgb(SURFACE))
+                        .child(self.avatar(peer, caller["name"].as_str().unwrap_or_default(), 35.))
                         .child(
                             bold(
                                 format!("{} 邀请你进行语音通话", st(caller, "name")),
@@ -2866,7 +2866,7 @@ impl Render for Desk {
                     .child(
                         row()
                             .max_w(px(540.))
-                            .bg(rgb(0x343958))
+                            .bg(rgb(SELECTED))
                             .rounded(px(10.))
                             .px(px(16.))
                             .py(px(10.))

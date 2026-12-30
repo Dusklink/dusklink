@@ -8,7 +8,7 @@ use std::{
 };
 
 // Handshake prefix on each direction. Room media then uses length-prefixed packets.
-pub const MAGIC: &[u8; 4] = b"ECH2";
+pub const MAGIC: &[u8; 4] = b"DUSK";
 pub const CHECK: u8 = 0;
 pub const CREATE: u8 = 1;
 pub const ENTER: u8 = 2;
@@ -24,10 +24,10 @@ pub const COMPONENT_BUSY: u32 = 2;
 pub const UPDATE_EMPTY: u32 = 3;
 pub const UPDATE_MANIFEST: u8 = 10;
 pub const INSTALLERS: [(u8, &str); 4] = [
-    (11, "4dm-Setup-x64.exe"),
-    (12, "4dm-Setup-x64-TLS-39.108.94.28.exe"),
-    (13, "4dm-macOS-arm64.dmg"),
-    (14, "4dm-macOS-x64.dmg"),
+    (11, "Dusklink-Setup-x64.exe"),
+    (12, "Dusklink-Setup-x64-TLS-39.108.94.28.exe"),
+    (13, "Dusklink-macOS-arm64.dmg"),
+    (14, "Dusklink-macOS-x64.dmg"),
 ];
 
 #[derive(Clone, Copy)]

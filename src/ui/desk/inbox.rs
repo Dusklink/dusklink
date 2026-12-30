@@ -23,28 +23,15 @@ pub(super) struct Inbox {
 impl Inbox {
     pub(super) fn scene(&self) -> (usize, motion::Scene) {
         use motion::{Art, Scene};
-        let (title, caption, color, art) = [
-            (
-                "全部消息",
-                "跨社区查找频道消息与私信。",
-                0x464788,
-                Art::Orbit,
-            ),
-            ("未读消息", "从上次读到的位置继续。", 0x255393, Art::Wave),
-            ("回复我的", "回到有人回应你的对话。", 0x087066, Art::Network),
-            ("我的收藏", "重温你标记过的消息。", 0x983762, Art::Bloom),
-            (
-                "共享文件",
-                "按文件名、社区或发送者查找。",
-                0x905228,
-                Art::Layers,
-            ),
-            ("置顶消息", "查看频道里置顶的内容。", 0x64419d, Art::Orbit),
+        let (title, caption, art) = [
+            ("全部消息", "跨社区查找频道消息与私信。", Art::Orbit),
+            ("未读消息", "从上次读到的位置继续。", Art::Wave),
+            ("回复我的", "回到有人回应你的对话。", Art::Network),
+            ("我的收藏", "重温你标记过的消息。", Art::Bloom),
+            ("共享文件", "按文件名、社区或发送者查找。", Art::Layers),
+            ("置顶消息", "查看频道里置顶的内容。", Art::Orbit),
         ][self.tab];
-        (
-            self.tab,
-            Scene::new(title, caption, TABS[self.tab].2, color, art),
-        )
+        (self.tab, Scene::new(title, caption, TABS[self.tab].2, art))
     }
 
     fn request(&self) -> V {
@@ -171,7 +158,7 @@ impl Desk {
     pub(super) fn inbox_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         button("open-inbox")
             .size(px(45.))
-            .rounded(px(14.))
+            .rounded(px(10.))
             .bg(rgb(BUTTON))
             .child(icon("inbox", 22., WHITE))
             .when(self.modal.is_none(), |b| {
@@ -321,7 +308,7 @@ impl Desk {
                             .rounded_full()
                             .when(unread, |b| b.bg(rgb(MINT))),
                     )
-                    .child(self.avatar(sender, 37.))
+                    .child(self.avatar(sender, item["name"].as_str().unwrap_or_default(), 37.))
                     .child(details)
                     .child(icon("arrow-right", 16., SOFT))
                     .on_click(cx.listener(move |s, _, w, cx| s.open_hit(mid, w, cx))),

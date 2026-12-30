@@ -1,12 +1,12 @@
 [package]
 license = "MIT"
-repository = "https://github.com/lnatpunblhna/4dm"
-name = "fourdm-server"
+repository = "https://github.com/Dusklink/dusklink"
+name = "dusklink-server"
 version = "1.0.7"
 edition = "2024"
 
 [[bin]]
-name = "4dm-server"
+name = "dusklink-server"
 path = "src/main.rs"
 
 [dependencies]

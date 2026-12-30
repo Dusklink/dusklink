@@ -1,14 +1,14 @@
-# 4dm
+# <img src="assets/dusklink.svg" width="36" alt=""> Dusklink
 
-[![最新版本](https://img.shields.io/github/v/release/lnatpunblhna/4dm?label=release)](https://github.com/lnatpunblhna/4dm/releases/latest)
-[![构建与测试](https://github.com/lnatpunblhna/4dm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lnatpunblhna/4dm/actions/workflows/ci.yml)
+[![最新版本](https://img.shields.io/github/v/release/Dusklink/dusklink?label=release)](https://github.com/Dusklink/dusklink/releases/latest)
+[![构建与测试](https://github.com/Dusklink/dusklink/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Dusklink/dusklink/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**4dm 是一款可自行部署的开源社区聊天应用。** 通过 Windows、macOS 桌面客户端或浏览器，你可以和朋友按频道聊天、组队语音和共享屏幕。
+**Dusklink 是一款可自行部署的开源社区聊天应用。** 通过 Windows、macOS 桌面客户端或浏览器，你可以和朋友按频道聊天、组队语音和共享屏幕。
 
-[官网与固定版下载](https://lnatpunblhna.github.io/4dm/) · [全部下载](#下载) · [快速开始](#快速开始) · [使用指南](docs/guide.md) · [部署文档](server/docs/backend.md#运行与部署) · [反馈问题](https://github.com/lnatpunblhna/4dm/issues)
+[官网与固定版下载](https://dusklink.github.io/dusklink/) · [全部下载](#下载) · [快速开始](#快速开始) · [使用指南](docs/guide.md) · [部署文档](server/docs/backend.md#运行与部署) · [反馈问题](https://github.com/Dusklink/dusklink/issues)
 
-<img src="docs/images/web-chat.png" width="720" alt="4dm 网页版，左侧为社区与频道，中间为带讨论串和附件的聊天记录，右侧为在线成员">
+<img src="docs/images/web-chat.png" width="720" alt="Dusklink 网页版，左侧为社区与频道，中间为带讨论串和附件的聊天记录，右侧为在线成员">
 
 ## 主要功能
 
@@ -17,7 +17,7 @@
 - **社区管理**　自定义邀请码或分享邀请链接，按身份组分配社区改名、管理频道、更换邀请码和发言等权限。
 - **自行部署**　Rust 服务端内置网页版，使用 SQLite 保存数据，支持 Docker 部署和在线备份。
 
-**Windows、macOS 和网页版可以加入同一语音频道，也能互拨好友语音。** 请同步更新服务端和桌面端，并刷新网页。所有通话都通过 4dm 服务端中继，无需开启直连或另装 TURN。跨端仅传输麦克风声音，详见[语音与共享](docs/guide.md#语音与共享)。
+**Windows、macOS 和网页版可以加入同一语音频道，也能互拨好友语音。** 请同步更新服务端和桌面端，并刷新网页。所有通话都通过 Dusklink 服务端中继，无需开启直连或另装 TURN。跨端仅传输麦克风声音，详见[语音与共享](docs/guide.md#语音与共享)。
 
 ## 下载
 
@@ -30,7 +30,7 @@
 | [Windows x64 网页服务端][web] | 在 Windows 上托管网页版，无需桌面客户端 |
 | [Linux amd64 容器镜像][linux] | 使用 Docker 离线部署，详见[导入说明](server/docs/backend.md#容器部署) |
 
-[更新日志与全部下载](https://github.com/lnatpunblhna/4dm/releases) · [SHA-256 校验值][checksums]
+[更新日志与全部下载](https://github.com/Dusklink/dusklink/releases) · [SHA-256 校验值][checksums]
 
 ## 快速开始
 
@@ -40,15 +40,15 @@
 
 ### 在 Windows 本机试用
 
-解压[便携包][portable]，双击 `Start-Web.cmd` 并保持窗口运行。打开 [本机网页版](http://127.0.0.1:8787/)，注册账号并创建社区。也可以运行同目录下的 `4dm.exe`，连接 `127.0.0.1:47832`。
+解压[便携包][portable]，双击 `Start-Web.cmd` 并保持窗口运行。打开 [本机网页版](http://127.0.0.1:8787/)，注册账号并创建社区。也可以运行同目录下的 `dusklink.exe`，连接 `127.0.0.1:47832`。
 
 ### 用 Docker Compose 部署
 
 在安装了 Git 和 Docker Compose 的主机上运行以下命令。
 
 ```sh
-git clone https://github.com/lnatpunblhna/4dm.git
-cd 4dm
+git clone https://github.com/Dusklink/dusklink.git
+cd dusklink
 docker compose up -d --build
 ```
 
@@ -67,11 +67,11 @@ docker compose up -d --build
 
 项目原创代码采用 [MIT 许可证](LICENSE)。第三方许可见 [Lucide 图标](LICENSE-LUCIDE)和[音频组件](native-audio/LICENSE-AUDIO)。屏幕共享按需下载的 FFmpeg 使用其自身的许可证。
 
-[setup]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-Setup-x64.exe
-[mac-arm]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-macOS-arm64.dmg
-[mac-intel]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-macOS-x64.dmg
-[fixed]: https://lnatpunblhna.github.io/4dm/#download
-[portable]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-Windows-x64.zip
-[web]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-Windows-x64-Web.zip
-[linux]: https://github.com/lnatpunblhna/4dm/releases/latest/download/4dm-server-linux-amd64.tar.gz
-[checksums]: https://github.com/lnatpunblhna/4dm/releases/latest/download/SHA256SUMS.txt
+[setup]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Setup-x64.exe
+[mac-arm]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-macOS-arm64.dmg
+[mac-intel]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-macOS-x64.dmg
+[fixed]: https://dusklink.github.io/dusklink/#download
+[portable]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Windows-x64.zip
+[web]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Windows-x64-Web.zip
+[linux]: https://github.com/Dusklink/dusklink/releases/latest/download/dusklink-server-linux-amd64.tar.gz
+[checksums]: https://github.com/Dusklink/dusklink/releases/latest/download/SHA256SUMS.txt

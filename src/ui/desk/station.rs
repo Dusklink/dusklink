@@ -6,15 +6,17 @@ pub(super) struct Station {
 }
 
 pub(super) fn entrance() -> Animation {
-    Animation::new(Duration::from_millis(300)).with_easing(ease_out_quint())
+    Animation::new(Duration::from_millis(460)).with_easing(ease_out_quint())
 }
 
 impl Station {
     pub(super) fn new() -> Self {
         let scene = image::load_from_memory(include_bytes!("../../../server/src/web/station.jpg"))
             .expect("embedded station artwork");
-        let horizon = image::load_from_memory(include_bytes!("../../../assets/dusk.png"))
-            .expect("embedded dusk artwork");
+        let horizon = image::load_from_memory(include_bytes!("../../../server/src/web/ridge.jpg"))
+            .expect("embedded ridge artwork");
+        // Keep the summit in view when the wide banner is center-cropped.
+        let horizon = horizon.crop_imm(0, 0, horizon.width(), horizon.height() * 2 / 5);
         Self {
             poster: picture(scene),
             horizon: picture(horizon),
@@ -28,12 +30,12 @@ impl Station {
             .h(px(108.))
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(px(18.))
+            .rounded(px(12.))
             .child(
                 img(self.horizon.clone())
                     .absolute()
                     .size_full()
-                    .rounded(px(18.))
+                    .rounded(px(12.))
                     .object_fit(ObjectFit::Cover),
             )
             .child(
@@ -43,76 +45,51 @@ impl Station {
                     .justify_center()
                     .px(px(24.))
                     .gap(px(3.))
-                    .rounded(px(18.))
+                    .rounded(px(12.))
                     .bg(linear_gradient(
                         90.,
-                        linear_color_stop(rgba(0x111442f5), 0.),
-                        linear_color_stop(rgba(0x20205033), 1.),
+                        linear_color_stop(rgba(0x08090aee), 0.),
+                        linear_color_stop(rgba(0x08090a26), 1.),
                     ))
                     .child(bold(title, 24., WHITE).truncate())
-                    .child(text(caption, 13., 0xe8ebff).truncate()),
+                    .child(text(caption, 13., LIGHT).truncate()),
             )
     }
 
     fn poster(&self, side: f32) -> Div {
-        let mut hero = col()
+        let hero = col()
             .size(px(side))
             .relative()
-            .rounded(px(22.))
+            .rounded(px(12.))
             .overflow_hidden()
             .child(
                 img(self.poster.clone())
                     .absolute()
                     .size_full()
-                    .rounded(px(22.)),
+                    .rounded(px(12.)),
             );
-        // Keep the two rings centered on the tower light as the window resizes.
-        for i in 0usize..2 {
-            hero = hero.child(
-                div()
-                    .absolute()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(0xffcfcb))
-                    .with_animation(
-                        ("beacon", i),
-                        Animation::new(Duration::from_secs(4))
-                            .repeat()
-                            .with_max_fps(24.),
-                        move |ring, t| {
-                            let phase = (t + i as f32 * 0.84).fract();
-                            let radius = 4. + side * 0.105 * (1. - (1. - phase).powi(2));
-                            ring.left(px(side * 0.761 - radius))
-                                .top(px(side * 0.279 - radius))
-                                .size(px(radius * 2.))
-                                .opacity((1. - phase).powi(2) * 0.9)
-                        },
-                    ),
-            );
-        }
         let pad = side * 0.075;
-        let title = side * 0.08;
+        let title = (side * 0.08).min(44.);
         hero.child(
             col()
                 .relative()
                 .size_full()
                 .p(px(pad))
+                .rounded(px(12.))
+                .bg(linear_gradient(
+                    112.,
+                    linear_color_stop(rgba(0x07112c87), 0.),
+                    linear_color_stop(rgba(0x07112c0a), 1.),
+                ))
                 .child(
                     row()
                         .gap(px(10.))
-                        .child(
-                            row()
-                                .size(px(36.))
-                                .justify_center()
-                                .rounded(px(11.))
-                                .bg(rgb(PRIMARY))
-                                .child(bars(WHITE)),
-                        )
-                        .child(bold("4dm", 26., WHITE)),
+                        .child(app_icon().size(px(26.)))
+                        .child(bold("Dusklink", 21., WHITE)),
                 )
                 .child(
                     col()
-                        .mt(px(pad))
+                        .mt(px(pad * 0.85))
                         .gap(px(2.))
                         .child(bold("好久不见，", title, WHITE).line_height(px(title * 1.18)))
                         .child(bold("进来聊聊。", title, WHITE).line_height(px(title * 1.18)))
@@ -125,8 +102,8 @@ impl Station {
                 .child(
                     row()
                         .gap(px(10.))
-                        .child(bars(WHITE))
-                        .child(bold("湖畔电台", 13., WHITE)),
+                        .child(bars(MINT))
+                        .child(bold("海岸电台", 13., WHITE)),
                 ),
         )
     }
@@ -139,15 +116,13 @@ impl Station {
             .size_full()
             .items_center()
             .justify_center()
-            .bg(linear_gradient(
-                140.,
-                linear_color_stop(rgb(0x262550), 0.),
-                linear_color_stop(rgb(0x0e1124), 1.),
-            ))
+            .bg(rgb(BG))
             .child(
                 row()
-                    .rounded(px(32.))
-                    .p(px(12.))
+                    .rounded(px(18.))
+                    .border_1()
+                    .border_color(rgba(LINE))
+                    .p(px(8.))
                     .bg(rgb(PANEL))
                     .child(self.poster(side))
                     .child(
@@ -187,7 +162,7 @@ impl Desk {
                 img(self.station.horizon.clone())
                     .absolute()
                     .size_full()
-                    .rounded(px(22.))
+                    .rounded(px(12.))
                     .object_fit(ObjectFit::Cover),
             )
             .child(
@@ -196,11 +171,11 @@ impl Desk {
                     .size_full()
                     .px(px(28.))
                     .py(px(22.))
-                    .rounded(px(22.))
+                    .rounded(px(12.))
                     .bg(linear_gradient(
                         99.,
-                        linear_color_stop(rgba(0x14133aff), 0.),
-                        linear_color_stop(rgba(0x2c195722), 1.),
+                        linear_color_stop(rgba(0x08090af5), 0.),
+                        linear_color_stop(rgba(0x08090a35), 1.),
                     ))
                     .child(
                         row()
@@ -213,7 +188,7 @@ impl Desk {
                             )),
                     )
                     .child(
-                        bold(format!("{hello}，{name}"), 34., WHITE)
+                        bold(format!("{hello}，{name}"), 30., WHITE)
                             .mt(px(4.))
                             .truncate()
                             .with_animation("greeting", entrance(), |title, t| {
@@ -239,46 +214,28 @@ impl Desk {
             ),
             ("未读消息", "inbox", unread_count),
         ];
-        let mut strip = row().mx(px(28.)).py(px(18.)).gap(px(13.)).flex_shrink_0();
+        let mut strip = row()
+            .mx(px(28.))
+            .py(px(16.))
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(rgba(LINE))
+            .flex_shrink_0();
         for (i, (label, glyph, count)) in stats.into_iter().enumerate() {
-            let stat = col()
+            let stat = row()
                 .w_full()
-                .relative()
-                .p(px(16.))
-                .rounded(px(15.))
-                .bg(linear_gradient(
-                    125.,
-                    linear_color_stop(rgb(PANEL).blend(rgb(COLORS[i]).opacity(0.075)), 0.),
-                    linear_color_stop(rgb(PANEL), 1.),
-                ))
-                .gap(px(4.))
-                .child(
-                    row()
-                        .gap(px(7.))
-                        .child(icon(glyph, 15., COLORS[i]))
-                        .child(text(label, 13., LIGHT)),
-                )
-                .child(div().h(px(40.)).with_animation(
-                    ("stat", i),
-                    Animation::new(Duration::from_millis(850)),
-                    move |n, t| {
-                        let p = ((t - i as f32 * 0.06) / 0.8).clamp(0., 1.);
-                        let value = (count as f64 * (1. - (1. - p as f64).powi(3))).round() as Id;
-                        n.child(bold(value.to_string(), 29., WHITE))
-                    },
-                ));
+                .h(px(36.))
+                .px(px(10.))
+                .gap(px(8.))
+                .child(icon(glyph, 16., SOFT))
+                .child(text(label, 13., SOFT))
+                .child(bold(count.to_string(), 15., WHITE).truncate());
             strip = if i == 3 && self.inbox.enabled {
                 strip.child(
-                    button("overview-unread")
+                    quiet_button("overview-unread")
                         .flex_1()
                         .justify_start()
-                        .child(stat.child(
-                            div().absolute().right(px(15.)).top(px(16.)).child(icon(
-                                "arrow-up-right",
-                                16.,
-                                SOFT,
-                            )),
-                        ))
+                        .child(stat.child(icon("arrow-up-right", 15., SOFT)))
                         .on_click(cx.listener(|s, _, w, cx| s.open_inbox(Some(1), w, cx))),
                 )
             } else {

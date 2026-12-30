@@ -1,4 +1,4 @@
-# 4dm 桌面屏幕共享
+# Dusklink 桌面屏幕共享
 
 `targets()` 枚举当前可用窗口和显示器，仅在本机显示标题。用户确认后，调用 `Capture::share(source, height, fps, tier)`。调整画质时传入原来的 `capture.source()`。窗口失效时不会自动切换到桌面。停止时释放 `Capture`。旧接口 `Capture::start` 和 `Capture::with_bitrate` 仍使用整个主显示器。
 
@@ -27,11 +27,11 @@ macOS 14 及以上通过 ScreenCaptureKit 的独立窗口或显示器过滤器�
 
 在客户端的「设置与扩展 → 屏幕共享」下载对应平台的 FFmpeg 插件。发起和观看共享都需要通过校验的插件，包括经典房间。未安装时，观看者可以从共享画面进入下载页，安装后等待下一个关键帧。发起共享仍需要本人确认共享范围。
 
-桌面端只向当前连接的 4dm 服务端请求安装包，沿用原有端口和 TLS 配置。服务端首次按需下载并缓存，离线部署可以提前准备文件，详见[服务端共享插件说明](../server/docs/backend.md#桌面端共享插件)。已安装的插件仍可直接使用。
+桌面端只向当前连接的 Dusklink 服务端请求安装包，沿用原有端口和 TLS 配置。服务端首次按需下载并缓存，离线部署可以提前准备文件，详见[服务端共享插件说明](../server/docs/backend.md#桌面端共享插件)。已安装的插件仍可直接使用。
 
-Windows 客户端核对 FFmpeg 9.1 压缩包大小和 SHA-256 后，调用系统自带的 `tar.exe` 仅提取 `ffmpeg.exe`。再次校验程序后安装至 `%LOCALAPPDATA%\4dm\components\ffmpeg-9.1`。macOS 按 CPU 架构请求 FFmpeg 8.1.2 的 arm64 或 x64 可执行文件，校验大小和 SHA-256 后安装到 `~/Library/Application Support/4dm/components/`。客户端只使用通过校验的程序。
+Windows 客户端核对 FFmpeg 9.1 压缩包大小和 SHA-256 后，调用系统自带的 `tar.exe` 仅提取 `ffmpeg.exe`。再次校验程序后安装至 `%LOCALAPPDATA%\Dusklink\components\ffmpeg-9.1`。macOS 按 CPU 架构请求 FFmpeg 8.1.2 的 arm64 或 x64 可执行文件，校验大小和 SHA-256 后安装到 `~/Library/Application Support/Dusklink/components/`。客户端只使用通过校验的程序。
 
-桌面客户端通过 `set_binary_resolver` 指定组件。只有独立使用该模块且未设置解析器时，才会检查 `FOURDM_FFMPEG`、程序目录和 PATH。`package-ffmpeg.ps1` 用于单独的编解码测试，客户端构建无需下载 FFmpeg。构建来源与许可见 [SOURCES.md](vendor/SOURCES.md)。
+桌面客户端通过 `set_binary_resolver` 指定组件。只有独立使用该模块且未设置解析器时，才会检查 `DUSKLINK_FFMPEG`、程序目录和 PATH。`package-ffmpeg.ps1` 用于单独的编解码测试，客户端构建无需下载 FFmpeg。构建来源与许可见 [SOURCES.md](vendor/SOURCES.md)。
 
 ## 验证
 

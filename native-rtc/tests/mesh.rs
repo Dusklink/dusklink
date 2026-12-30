@@ -1,4 +1,4 @@
-use fourdm_rtc::{Event, Session};
+use dusklink_rtc::{Event, Session};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -262,8 +262,7 @@ fn screen_fragmentation_and_audio_priority() {
 #[test]
 #[ignore = "sustained local throughput benchmark"]
 fn sustained_load() {
-    let count = std::env::var("FOURDM_PEERS")
-        .or_else(|_| std::env::var("ECHO_PEERS"))
+    let count = std::env::var("DUSKLINK_PEERS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(6);

@@ -8,22 +8,22 @@ case "${1:-$(uname -m)}" in
 esac
 export MACOSX_DEPLOYMENT_TARGET=14.0
 version=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
-cargo build --locked --release -p fourdm --bin 4dm --target "$target"
+cargo build --locked --release -p dusklink --bin dusklink --target "$target"
 out="$PWD/dist-macos"
 mkdir -p "$out"
 work=$(mktemp -d "$out/.stage.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-app="$work/volume/4dm.app"
+app="$work/volume/Dusklink.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
-install -m 755 "${CARGO_TARGET_DIR:-target}/$target/release/4dm" "$app/Contents/MacOS/"
+install -m 755 "${CARGO_TARGET_DIR:-target}/$target/release/dusklink" "$app/Contents/MacOS/"
 sed "s/@VERSION@/$version/g" installer/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 cp LICENSE LICENSE-LUCIDE native-audio/LICENSE-AUDIO "$app/Contents/Resources/"
 # Reuse the PNG representations already in the desktop icon.
-python3 - "$app/Contents/Resources/4dm.icns" <<'PY'
+python3 - "$app/Contents/Resources/dusklink.icns" <<'PY'
 import struct, sys
 from pathlib import Path
-ico = Path("assets/4dm.ico").read_bytes()
+ico = Path("assets/dusklink.ico").read_bytes()
 icons = bytearray()
 for i in range(struct.unpack_from("<H", ico, 4)[0]):
     pos = 6 + 16 * i
@@ -39,8 +39,8 @@ PY
 codesign --force --sign "${MACOS_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 ln -s /Applications "$work/volume/Applications"
-dmg="4dm-macOS-$arch.dmg"
-hdiutil create -ov -format UDZO -volname 4dm -srcfolder "$work/volume" "$out/$dmg"
+dmg="Dusklink-macOS-$arch.dmg"
+hdiutil create -ov -format UDZO -volname Dusklink -srcfolder "$work/volume" "$out/$dmg"
 hdiutil verify "$out/$dmg"
 # Validate the actual download, including the executable and privacy keys.
 (
@@ -48,9 +48,9 @@ hdiutil verify "$out/$dmg"
   mkdir "$mount"
   hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$out/$dmg"
   trap 'hdiutil detach "$mount"' EXIT
-  bundle="$mount/4dm.app"
+  bundle="$mount/Dusklink.app"
   plist="$bundle/Contents/Info.plist"
-  binary="$bundle/Contents/MacOS/4dm"
+  binary="$bundle/Contents/MacOS/dusklink"
   test -x "$binary"
   test "$(readlink "$mount/Applications")" = /Applications
   test "$(lipo -archs "$binary")" = "$cpu"
@@ -61,6 +61,6 @@ hdiutil verify "$out/$dmg"
     test -n "$(plutil -extract "$field" raw "$plist")"
   done
   codesign --verify --strict --verbose=2 "$bundle"
-  echo "Verified 4dm $version ($(lipo -archs "$binary")) inside $dmg"
+  echo "Verified Dusklink $version ($(lipo -archs "$binary")) inside $dmg"
 )
 (cd "$out" && shasum -a 256 "$dmg" > "$dmg.sha256")

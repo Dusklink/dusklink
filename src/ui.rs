@@ -6,20 +6,29 @@ use gpui_kit::{
     prelude::FluentBuilder,
 };
 
-const BG: u32 = 0x10111c;
-const PANEL: u32 = 0x181a29;
-const SPEAKING: u32 = 0x1b493f;
-const WHITE: u32 = 0xf2f3ff;
-const LIGHT: u32 = 0xd8daee;
-const SOFT: u32 = 0x9ea3bf;
-const PRIMARY: u32 = 0x7362ed;
-const ACCENT: u32 = 0xbaafff;
-const SELECTED: u32 = 0x322d58;
-const MINT: u32 = 0x69ebbe;
-const BUTTON: u32 = 0x25283c;
-const RED: u32 = 0xff767e;
-const TINT: [u32; 4] = [0x372c4b, 0x43352c, 0x223d3b, 0x432d39];
-const COLORS: [u32; 4] = [0xccaaff, 0xffc484, 0x76e5ca, 0xffa7c5];
+// Shared dark palette for community windows, dialogs and classic calls.
+const BG: u32 = 0x08090a;
+const PANEL: u32 = 0x0f1011;
+const SURFACE: u32 = 0x141516;
+const BUTTON: u32 = 0x1c1d1f;
+const SELECTED: u32 = 0x292a2d;
+const LINE: u32 = 0xffffff14;
+const WHITE: u32 = 0xf7f8f8;
+const LIGHT: u32 = 0xd1d3d6;
+const SOFT: u32 = 0xa1a4a9;
+const PRIMARY: u32 = 0x6754e6;
+const PRIMARY_HOVER: u32 = 0x725df0;
+const PRIMARY_PRESSED: u32 = 0x5642ce;
+const ON_PRIMARY: u32 = 0xffffff;
+const ACCENT: u32 = 0xb7acff;
+const FOCUS: u32 = 0x927fff;
+const SPEAKING: u32 = 0x16332e;
+const MINT: u32 = 0x67dcb4;
+const RED: u32 = 0xff9097;
+const DANGER: u32 = 0x392327;
+const STOP: u32 = 0xbb434a;
+const TINT: [u32; 4] = [0x30294c, 0x403124, 0x193733, 0x402637];
+const COLORS: [u32; 4] = [0xc2b4ff, 0xffc789, 0x77e2ca, 0xffabc9];
 
 fn row() -> Div {
     div().flex().flex_row().items_center()
@@ -44,7 +53,7 @@ fn app_icon() -> Img {
     static LOGO: std::sync::LazyLock<Arc<Image>> = std::sync::LazyLock::new(|| {
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,
-            include_bytes!("../assets/4dm.svg").to_vec(),
+            include_bytes!("../assets/dusklink.svg").to_vec(),
         ))
     });
     img(Arc::clone(&LOGO)).size(px(19.))
@@ -66,8 +75,8 @@ fn control(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 fn quiet_button(id: impl Into<ElementId>) -> Stateful<Div> {
     control(id)
-        .hover(|s| s.bg(rgba(0x969fff2b)))
-        .active(|s| s.bg(rgba(0x969fff46)))
+        .hover(|s| s.bg(rgba(LINE)))
+        .active(|s| s.bg(rgba(0xffffff29)))
 }
 fn button(id: impl Into<ElementId>) -> Stateful<Div> {
     control(id)
@@ -75,12 +84,20 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .active(|s| s.opacity(0.68))
 }
 fn solid(id: &'static str, label: impl Into<SharedString>, glyph: &str) -> Stateful<Div> {
-    button(id)
+    control(id)
         .bg(rgb(PRIMARY))
+        .hover(|b| b.bg(rgb(PRIMARY_HOVER)))
+        .active(|b| b.bg(rgb(PRIMARY_PRESSED)))
         .px(px(16.))
         .h(px(42.))
-        .child(icon(glyph, 18., WHITE))
-        .child(bold(label, 14., WHITE))
+        .child(icon(glyph, 18., ON_PRIMARY))
+        .child(text(label, 14., ON_PRIMARY).font_weight(FontWeight::MEDIUM))
+}
+fn stop_button(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .bg(rgb(STOP))
+        .hover(|b| b.bg(rgb(0xc74a52)))
+        .active(|b| b.bg(rgb(0xa53741)))
 }
 fn badge(label: impl Into<SharedString>, fg: u32, bg: u32) -> Div {
     row()
@@ -149,7 +166,7 @@ impl ClassicRoom {
                     .px(px(12.))
                     .justify_start()
                     .gap(px(11.))
-                    .when(selected, |s| s.bg(rgb(0x203832)))
+                    .when(selected, |s| s.bg(rgb(SELECTED)))
                     .child(icon(
                         if self.room.is_some() {
                             "radio"
@@ -213,15 +230,8 @@ impl ClassicRoom {
                     .h(px(64.))
                     .px(px(22.))
                     .gap(px(11.))
-                    .child(
-                        row()
-                            .size(px(33.))
-                            .justify_center()
-                            .rounded(px(10.))
-                            .bg(rgb(MINT))
-                            .child(bars(0x122922)),
-                    )
-                    .child(bold("4dm", 23., WHITE).font_weight(FontWeight::BOLD)),
+                    .child(app_icon().size(px(26.)))
+                    .child(bold("Dusklink", 21., WHITE)),
             )
             .child(
                 list.id("room-members")
@@ -420,16 +430,16 @@ impl ClassicRoom {
             .flex_1()
             .min_h_0()
             .w_full()
-            .rounded(px(15.))
+            .rounded(px(10.))
             .overflow_hidden()
-            .bg(rgb(0x08090b))
+            .bg(rgb(BG))
             .when_some(frame, |s, f| {
                 s.child(
                     img(f)
                         .absolute()
                         .inset_0()
                         .size_full()
-                        .rounded(px(15.))
+                        .rounded(px(10.))
                         .object_fit(ObjectFit::Contain),
                 )
             })
@@ -488,7 +498,7 @@ impl ClassicRoom {
                     .min_w(px(130.))
                     .relative()
                     .h(px(if small { 108. } else { 132. }))
-                    .rounded(px(13.))
+                    .rounded(px(10.))
                     .bg(rgb(if active {
                         SPEAKING
                     } else {
@@ -568,17 +578,17 @@ impl ClassicRoom {
             ("exit", "离开", "phone-off"),
         ] {
             let (bg, fg) = match id {
-                "share" if !sharing => (MINT, 0x102921),
-                "share" | "exit" => (0xe6525e, WHITE),
-                "mic" if muted => (0x40272d, RED),
-                "sound" if self.deaf => (0x40272d, RED),
+                "share" if !sharing => (PRIMARY, ON_PRIMARY),
+                "share" | "exit" => (STOP, WHITE),
+                "mic" if muted => (DANGER, RED),
+                "sound" if self.deaf => (DANGER, RED),
                 _ => (BUTTON, WHITE),
             };
             controls = controls.child(
                 button(id)
                     .h(px(46.))
                     .px(px(if id == "share" { 20. } else { 15. }))
-                    .rounded(px(13.))
+                    .rounded(px(10.))
                     .bg(rgb(bg))
                     .child(icon(glyph, 21., fg))
                     .when(id == "share" || id == "exit", |r| {
@@ -705,8 +715,8 @@ impl ClassicRoom {
                             button("send")
                                 .size(px(31.))
                                 .rounded(px(9.))
-                                .bg(rgb(MINT))
-                                .child(icon("arrow-up", 19., BG))
+                                .bg(rgb(PRIMARY))
+                                .child(icon("arrow-up", 19., ON_PRIMARY))
                                 .on_click(cx.listener(|s, _, win, cx| s.send(win, cx))),
                         ),
                 ),
@@ -753,7 +763,7 @@ impl ClassicRoom {
             ),
             Popup::Share if !ffmpeg::ready() => (
                 "屏幕共享设置",
-                "从当前 4dm 服务器下载 FFmpeg 插件，安装后即可观看或发起共享。",
+                "从当前 Dusklink 服务器下载 FFmpeg 插件，安装后即可观看或发起共享。",
                 "下载组件",
             ),
             Popup::Share => {
@@ -796,7 +806,7 @@ impl ClassicRoom {
         let mut card = col()
             .w(px(426.))
             .p(px(24.))
-            .rounded(px(18.))
+            .rounded(px(12.))
             .bg(rgb(PANEL))
             .gap(px(17.))
             .child(
@@ -913,8 +923,9 @@ impl ClassicRoom {
                                     } else {
                                         s.clear_frame(win);
                                         if let Some(source) = s.picker.selected {
-                                            match fourdm_screen::Capture::share(source, 720, 30, 1)
-                                            {
+                                            match dusklink_screen::Capture::share(
+                                                source, 720, 30, 1,
+                                            ) {
                                                 Ok(capture) => s.capture = Some(capture),
                                                 Err(e) => s.note(e),
                                             }
@@ -979,7 +990,7 @@ impl Render for ClassicRoom {
                         .gap(px(10.))
                         .pl(px(5.))
                         .child(app_icon())
-                        .child(text("4dm  语音空间", 12., LIGHT))
+                        .child(text("Dusklink  语音空间", 12., LIGHT))
                         .when(self.joined && self.room.is_none(), |r| {
                             r.child(badge("演示模式", LIGHT, BUTTON))
                         }),
@@ -1008,7 +1019,7 @@ impl Render for ClassicRoom {
                         .justify_center()
                         .child(
                             text(msg.clone(), 14., WHITE)
-                                .bg(rgb(0x373b44))
+                                .bg(rgb(SELECTED))
                                 .px(px(20.))
                                 .py(px(11.))
                                 .rounded(px(10.)),
@@ -1024,9 +1035,11 @@ fn field(state: &Entity<InputState>, glyph: &str, busy: bool) -> Div {
         .px(px(14.))
         .h(px(50.))
         .w_full()
-        .rounded(px(11.))
-        .bg(rgb(BUTTON))
-        .child(icon(glyph, 19., SOFT))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgba(LINE))
+        .bg(rgb(SURFACE))
+        .child(icon(glyph, 17., SOFT))
         .child(fill().child(Input::new(state).appearance(false).readonly(busy)))
 }
 fn server_field(address: &Entity<InputState>, busy: bool, hint: &'static str) -> Div {
@@ -1149,8 +1162,8 @@ impl ClassicRoom {
                 .child(
                     row()
                         .size(px(52.))
-                        .rounded(px(15.))
-                        .bg(rgb(0x203832))
+                        .rounded(px(10.))
+                        .bg(rgb(SELECTED))
                         .justify_center()
                         .child(icon("server", 26., MINT)),
                 )
@@ -1168,7 +1181,7 @@ impl ClassicRoom {
                             if settings::FIXED {
                                 "连接指定服务器，进入语音大厅。"
                             } else {
-                                "输入 4dm 服务端地址，进入语音大厅。"
+                                "输入 Dusklink 服务端地址，进入语音大厅。"
                             },
                             15.,
                             LIGHT,
@@ -1223,7 +1236,7 @@ fn cover(form: Div) -> Div {
         .items_center()
         .justify_center()
         .gap(px(21.))
-        .child(col().bg(rgb(PANEL)).rounded(px(20.)).p(px(32.)).child(form))
+        .child(col().bg(rgb(PANEL)).rounded(px(12.)).p(px(32.)).child(form))
         .child(row().gap(px(7.)).child(icon("info", 14., SOFT)).child(text(
             "服务器连接未加密，请使用可信网络。",
             12.,

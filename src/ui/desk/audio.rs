@@ -1,5 +1,5 @@
 use super::*;
-use fourdm_audio::NoiseMode;
+use dusklink_audio::NoiseMode;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 
 pub(super) struct Panel {
@@ -7,7 +7,7 @@ pub(super) struct Panel {
     pub sliders: [Entity<SliderState>; 4],
     pub studio: studio::Studio,
     pub voice: settings::Voice,
-    devices: fourdm_audio::Devices,
+    devices: dusklink_audio::Devices,
     scanning: bool,
     scanned: Option<Instant>,
 }
@@ -103,7 +103,7 @@ impl Desk {
         self.audio.scanning = true;
         let task = cx
             .background_executor()
-            .spawn(async { fourdm_audio::devices() });
+            .spawn(async { dusklink_audio::devices() });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |s, cx| {
@@ -152,9 +152,12 @@ impl Desk {
         col()
             .gap(px(14.))
             .child(
-                row().gap(px(10.)).child(self.avatar(id, 38.)).child(
-                    bold(p.map(|p| p.name.clone()).unwrap_or_default(), 16., WHITE).truncate(),
-                ),
+                row()
+                    .gap(px(10.))
+                    .child(self.avatar(id, p.map_or("", |person| &person.name), 38.))
+                    .child(
+                        bold(p.map(|p| p.name.clone()).unwrap_or_default(), 16., WHITE).truncate(),
+                    ),
             )
             .child(self.slider(3, "接收音量", cx))
             .child(text(
@@ -202,7 +205,7 @@ impl Desk {
                     .min_h(px(44.))
                     .px(px(14.))
                     .py(px(8.))
-                    .bg(rgb(if active { 0x203832 } else { BUTTON }))
+                    .bg(rgb(if active { SELECTED } else { BUTTON }))
                     .child(
                         text(label, 14., if active { MINT } else { WHITE })
                             .flex_1()
@@ -271,7 +274,7 @@ impl Desk {
     pub(super) fn audio_options(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let mut devices = row().gap(px(14.));
         for (input, label, glyph, color) in [
-            (true, "输入设备", "mic", 0x8ac8ff),
+            (true, "输入设备", "mic", LIGHT),
             (false, "输出设备", "headphones", ACCENT),
         ] {
             let (selected, names) = self.endpoints(input);
@@ -287,12 +290,12 @@ impl Desk {
                     .gap(px(14.))
                     .h(px(if compact { 69. } else { 88. }))
                     .px(px(17.))
-                    .rounded(px(16.))
+                    .rounded(px(10.))
                     .bg(rgb(PANEL))
                     .child(
                         row()
                             .size(px(40.))
-                            .rounded(px(13.))
+                            .rounded(px(10.))
                             .bg(rgb(color).opacity(0.14))
                             .justify_center()
                             .child(icon(glyph, 20., color)),
@@ -313,7 +316,7 @@ impl Desk {
         let card = || {
             col()
                 .bg(rgb(PANEL))
-                .rounded(px(17.))
+                .rounded(px(10.))
                 .px(px(20.))
                 .py(px(if compact { 10. } else { 17. }))
                 .gap(px(if compact { 6. } else { 10. }))
@@ -343,8 +346,8 @@ impl Desk {
                             .child(
                                 self.motion
                                     .mixer(self.audio.prefs.volumes)
-                                    .bg(rgb(0x252844))
-                                    .rounded(px(13.))
+                                    .bg(rgb(SELECTED))
+                                    .rounded(px(10.))
                                     .overflow_hidden(),
                             ),
                     ),
@@ -374,13 +377,13 @@ impl Desk {
                                 |track, t| {
                                     let t = t.clamp(0., 1.);
                                     track
-                                        .bg(rgb(0x505673).blend(rgb(PRIMARY).opacity(t)))
+                                        .bg(rgb(0x505257).blend(rgb(PRIMARY).opacity(t)))
                                         .child(
                                             div()
                                                 .ml(px(14. * t))
                                                 .size(px(14.))
                                                 .rounded_full()
-                                                .bg(rgb(WHITE)),
+                                                .bg(rgb(ON_PRIMARY)),
                                         )
                                 },
                             ),
@@ -425,7 +428,11 @@ impl Desk {
                     .when(active, |b| {
                         b.bg(rgb(if enabled { PRIMARY } else { SELECTED }))
                     })
-                    .child(bold(name, 13., if active { WHITE } else { LIGHT }))
+                    .child(bold(
+                        name,
+                        13.,
+                        if active && enabled { ON_PRIMARY } else { LIGHT },
+                    ))
                     .tooltip(move |w, c| component::tooltip::Tooltip::new(hint).build(w, c))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.audio.prefs.noise_mode = mode;
@@ -468,7 +475,7 @@ impl Desk {
                                     "下次加入 · 关麦"
                                 },
                             )
-                            .when(mic, |b| b.bg(rgb(0x204236)))
+                            .when(mic, |b| b.bg(rgb(SELECTED)))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 if s.call.is_none() {
                                     s.audio.voice.mic ^= true;

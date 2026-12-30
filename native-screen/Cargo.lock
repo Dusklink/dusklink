@@ -51,7 +51,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ae0c359a5058039843557499a8a8704d8fd8c71f9d02c49aec64a3cf06a4baf"
 
 [[package]]
-name = "fourdm-screen"
+name = "dusklink-screen"
 version = "0.7.0"
 dependencies = [
  "image",

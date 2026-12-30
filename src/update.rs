@@ -1,7 +1,7 @@
 //! The chat endpoint transports signed metadata and installer bytes only.
 use crate::client::Client;
-pub use fourdm_server::updates::Release;
-use fourdm_server::{
+pub use dusklink_server::updates::Release;
+use dusklink_server::{
     protocol::*,
     updates::{MAX_MANIFEST, authenticate},
 };
@@ -15,20 +15,20 @@ use std::{
 
 #[cfg(target_os = "macos")]
 const SETUP: &str = if cfg!(target_arch = "aarch64") {
-    "4dm-macOS-arm64.dmg"
+    "Dusklink-macOS-arm64.dmg"
 } else {
-    "4dm-macOS-x64.dmg"
+    "Dusklink-macOS-x64.dmg"
 };
 #[cfg(windows)]
 const SETUP: &str = match crate::settings::FIXED_SETUP {
     Some(name) => name,
-    None => "4dm-Setup-x64.exe",
+    None => "Dusklink-Setup-x64.exe",
 };
 type Result<T> = std::result::Result<T, String>;
 
 fn response_error(code: u32) -> String {
     match code {
-        COMPONENT_UNKNOWN => "服务器不支持客户端更新，请升级 4dm 服务端",
+        COMPONENT_UNKNOWN => "服务器不支持客户端更新，请升级 Dusklink 服务端",
         COMPONENT_UNAVAILABLE => "服务器暂时无法提供更新，请稍后重试或联系管理员",
         COMPONENT_BUSY => "服务器下载人数较多，请稍后重试",
         _ => "更新内容已变化或大小异常，请重新检查更新",
@@ -66,11 +66,12 @@ fn local() -> Result<PathBuf> {
         .ok_or_else(|| "无法定位用户目录".into())
 }
 pub fn installed() -> bool {
-    env::current_exe()
-        .is_ok_and(|exe| exe.ends_with("4dm.exe") && exe.with_file_name("Uninstall.exe").is_file())
+    env::current_exe().is_ok_and(|exe| {
+        exe.ends_with("dusklink.exe") && exe.with_file_name("Uninstall.exe").is_file()
+    })
 }
 fn directory() -> Result<PathBuf> {
-    Ok(local()?.join("4dm/updates"))
+    Ok(local()?.join("Dusklink/updates"))
 }
 fn path(release: &Release) -> Result<PathBuf> {
     Ok(directory()?.join(format!("{}-{SETUP}", release.version)))
@@ -135,7 +136,7 @@ pub fn cleanup() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fourdm_server::updates::{MANIFEST, MAX_SIZE};
+    use dusklink_server::updates::{MANIFEST, MAX_SIZE};
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
     use std::io::Write;
@@ -186,10 +187,10 @@ mod tests {
     fn no_external_fallback_for_missing_or_unsigned_updates() {
         for tls in [false, true] {
             let dir = tempfile::tempdir().unwrap();
-            let root = dir.path().join("4dm-updates");
+            let root = dir.path().join("dusklink-updates");
             fs::create_dir(&root).unwrap();
             fs::write(root.join(MANIFEST), sample().to_string()).unwrap();
-            let server = fourdm_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
+            let server = dusklink_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
             let client = crate::client::local_server(server, tls);
             assert!(check(&client).unwrap_err().contains("暂时无法提供更新"));
         }
@@ -249,16 +250,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires FOURDM_TEST_UPDATES with a signed manifest and matching installer"]
+    #[ignore = "requires DUSKLINK_TEST_UPDATES with a signed manifest and matching installer"]
     fn signed_update_over_tcp_and_tls() {
-        let source = PathBuf::from(env::var_os("FOURDM_TEST_UPDATES").unwrap());
+        let source = PathBuf::from(env::var_os("DUSKLINK_TEST_UPDATES").unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("4dm-updates");
+        let root = dir.path().join("dusklink-updates");
         fs::create_dir(&root).unwrap();
         for file in [MANIFEST, SETUP] {
             fs::copy(source.join(file), root.join(file)).unwrap();
         }
-        let server = fourdm_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
+        let server = dusklink_server::Server::open(&dir.path().join("test.sqlite3")).unwrap();
         for tls in [false, true] {
             let client = || crate::client::local_server(server.clone(), tls);
             let release = check_from(&client(), &Version::new(0, 0, 0))

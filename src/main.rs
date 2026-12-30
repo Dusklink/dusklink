@@ -96,17 +96,18 @@ struct ClassicRoom {
     unread: usize,
     notice: Option<(String, Instant)>,
     picker: ui::share::Picker,
-    capture: Option<fourdm_screen::Capture>,
+    capture: Option<dusklink_screen::Capture>,
     screen_source: Option<usize>,
     legacy_screen: bool,
-    preview: Option<fourdm_screen::Decoder>,
+    preview: Option<dusklink_screen::Decoder>,
     frame: Option<(usize, Picture)>,
-    audio: fourdm_audio::ClassicAudio,
+    audio: dusklink_audio::ClassicAudio,
     deaf: bool,
 }
 impl ClassicRoom {
     fn new(win: &mut Window, cx: &mut Context<Self>) -> Self {
-        let sheet = image::load_from_memory(include_bytes!("../assets/avatars.png")).unwrap();
+        let sheet = image::load_from_memory(include_bytes!("../assets/avatars.png"))
+            .expect("embedded default avatars");
         let side = sheet.width() / 2;
         let avatars = std::array::from_fn(|i| {
             picture(
@@ -362,7 +363,7 @@ impl ClassicRoom {
     }
     fn receive_screen(&mut self, id: usize, data: Vec<u8>, win: &mut Window) {
         let legacy = data.starts_with(&[0xff, 0xd8]);
-        if !legacy && !fourdm_screen::is_h264(&data) {
+        if !legacy && !dusklink_screen::is_h264(&data) {
             return;
         }
         if self.screen_source != Some(id) || self.legacy_screen != legacy {
@@ -374,7 +375,7 @@ impl ClassicRoom {
             return;
         }
         if self.preview.is_none() {
-            self.preview = fourdm_screen::Decoder::for_display(720).ok();
+            self.preview = dusklink_screen::Decoder::for_display(720).ok();
         }
         if let Some(decoder) = &mut self.preview {
             // Inter-frame prediction requires all access units in order.
@@ -424,7 +425,7 @@ impl ClassicRoom {
                     use std::io::ErrorKind::*;
                     self.error = Some(match e.kind() {
                         InvalidInput => "请使用 主机名:端口 或 IP:端口 格式。",
-                        InvalidData | UnexpectedEof => "未识别到 4dm 服务，请检查端口和版本。",
+                        InvalidData | UnexpectedEof => "未识别到 Dusklink 服务，请检查端口和版本。",
                         ResourceBusy => "服务器繁忙，请稍后重试。",
                         _ => "连接失败，请检查地址并确认服务端已启动。",
                     });
@@ -630,13 +631,13 @@ fn main() {
             };
             if std::env::args().any(|a| a == "--classic") {
                 gpui_kit::open_window(options, cx, |win, cx| {
-                    win.set_window_title("4dm · 经典房间");
+                    win.set_window_title("Dusklink · 经典房间");
                     cx.new(|cx| ClassicRoom::new(win, cx))
                 })
                 .detach_and_log_err(cx);
             } else {
                 gpui_kit::open_window(options, cx, |win, cx| {
-                    win.set_window_title("4dm · 社区");
+                    win.set_window_title("Dusklink · 社区");
                     cx.new(|cx| ui::desk::Desk::new(win, cx))
                 })
                 .detach_and_log_err(cx);

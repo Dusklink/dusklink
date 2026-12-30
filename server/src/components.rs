@@ -25,7 +25,7 @@ pub(super) struct Cache {
 impl Cache {
     pub fn new(db: &Path) -> Self {
         Self {
-            root: (db != Path::new(":memory:")).then(|| db.with_file_name("4dm-components")),
+            root: (db != Path::new(":memory:")).then(|| db.with_file_name("dusklink-components")),
             active: Default::default(),
             updates: Default::default(),
             retry_after: Default::default(),
@@ -106,7 +106,7 @@ fn populate(root: &Path, pkg: Package) -> io::Result<File> {
     };
     fs::create_dir_all(root)?;
     let client = reqwest::blocking::Client::builder()
-        .user_agent("4dm-server-components")
+        .user_agent("dusklink-server-components")
         .https_only(true)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(120))

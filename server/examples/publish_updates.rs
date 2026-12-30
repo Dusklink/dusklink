@@ -1,6 +1,6 @@
 //! Offline release tool. The signing key must stay outside all distribution directories.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use fourdm_server::{protocol::INSTALLERS, updates::*};
+use dusklink_server::{protocol::INSTALLERS, updates::*};
 use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},

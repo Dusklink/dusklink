@@ -4,7 +4,7 @@ import http.client
 import json
 import time
 
-from fourdm_bot import FourDmBot
+from dusklink_bot import DusklinkBot
 
 
 def web_check(port, alice, bob, channel, thread):
@@ -64,8 +64,8 @@ def web_check(port, alice, bob, channel, thread):
 
 
 def check(phase, port, web_port):
-    alice = FourDmBot(f"127.0.0.1:{port}")
-    bob = FourDmBot(f"127.0.0.1:{port}")
+    alice = DusklinkBot(f"127.0.0.1:{port}")
+    bob = DusklinkBot(f"127.0.0.1:{port}")
     for attempt in range(30):
         try:
             info = alice.request("hello")

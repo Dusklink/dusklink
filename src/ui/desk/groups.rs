@@ -82,7 +82,7 @@ impl Desk {
                 button(("permission", bit as usize))
                     .w(px(189.))
                     .h(px(38.))
-                    .bg(rgb(if on { 0x203832 } else { BUTTON }))
+                    .bg(rgb(if on { SELECTED } else { BUTTON }))
                     .child(icon(
                         if on { "check" } else { "minus" },
                         14.,
@@ -118,7 +118,7 @@ impl Desk {
             .when(gid > 0, |r| {
                 r.child(
                     chip("delete-group", "trash", "删除身份组")
-                        .bg(rgb(0x482a33))
+                        .bg(rgb(DANGER))
                         .on_click(cx.listener(move |s, _, w, cx| {
                             s.open(Dialog::Confirm("delete_group", gid), w, cx)
                         })),

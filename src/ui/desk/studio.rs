@@ -98,7 +98,7 @@ fn ribbon(color: u32, pitch: i8, mix: u8, t: f32) -> impl IntoElement {
                     w.paint_path(
                         p,
                         rgb(color)
-                            .blend(rgb(0x97edff).opacity(v * 0.78))
+                            .blend(rgb(WHITE).opacity(v * 0.78))
                             .opacity(if j % 8 == 0 { 0.92 } else { 0.42 }),
                     );
                 }
@@ -171,7 +171,7 @@ impl Desk {
         if !self.studio_allowed() {
             return tool(tag, "wand-sparkles", "此频道已禁用变音，当前使用原声")
                 .size(px(45.))
-                .rounded(px(14.))
+                .rounded(px(10.))
                 .bg(rgb(BUTTON))
                 .cursor_default()
                 .opacity(0.6);
@@ -179,12 +179,12 @@ impl Desk {
         let active = self.audio.prefs.effect().active();
         button(tag)
             .size(px(45.))
-            .rounded(px(14.))
+            .rounded(px(10.))
             .bg(rgb(if active { PRIMARY } else { BUTTON }))
             .child(icon(
                 "wand-sparkles",
                 21.,
-                if active { WHITE } else { ACCENT },
+                if active { ON_PRIMARY } else { LIGHT },
             ))
             .when(self.modal.is_none(), |b| {
                 b.tooltip(move |w, c| {
@@ -204,7 +204,7 @@ impl Desk {
                 .gap(px(10.))
                 .p(px(24.))
                 .bg(rgb(PANEL))
-                .rounded(px(16.))
+                .rounded(px(10.))
                 .child(icon("shield", 24., ACCENT))
                 .child(bold("当前语音频道已禁用变音", 17., WHITE))
                 .child(text(
@@ -233,14 +233,14 @@ impl Desk {
         let (pitch, mix) = (prefs.pitch, prefs.mix);
         let hero = row()
             .relative()
-            .rounded(px(20.))
+            .rounded(px(12.))
             .overflow_hidden()
             .h(px(if small { 122. } else { 170. }))
             .flex_shrink_0()
             .bg(linear_gradient(
                 115.,
-                linear_color_stop(rgb(0x28244a), 0.),
-                linear_color_stop(rgb(0x14152b).blend(rgb(color).opacity(0.23)), 1.),
+                linear_color_stop(rgb(SURFACE), 0.),
+                linear_color_stop(rgb(PANEL).blend(rgb(color).opacity(0.05)), 1.),
             ))
             .child(
                 col()
@@ -297,7 +297,7 @@ impl Desk {
                     .flex_col()
                     .h(px(if small { 82. } else { 105. }))
                     .gap(px(8.))
-                    .rounded(px(15.))
+                    .rounded(px(10.))
                     .bg(rgb(PANEL).blend(rgb(tint).opacity(if on { 0.16 } else { 0.035 })))
                     .child(
                         row()
@@ -331,7 +331,7 @@ impl Desk {
             .px(px(21.))
             .py(px(if small { 10. } else { 16. }))
             .bg(rgb(PANEL))
-            .rounded(px(16.));
+            .rounded(px(10.));
         for (i, (title, v)) in [
             (
                 "音高",
@@ -442,7 +442,7 @@ impl Desk {
                     .when(self.call.is_none(), |r| {
                         r.child(
                             solid("listen", listen, if phase == 0 { "mic" } else { "square" })
-                                .when(phase != 0, |b| b.bg(rgb(0x9c3754)))
+                                .when(phase != 0, stop_button)
                                 .on_click(cx.listener(|s, _, _, cx| s.listen(cx))),
                         )
                     }),

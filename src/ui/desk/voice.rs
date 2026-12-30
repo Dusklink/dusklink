@@ -40,7 +40,7 @@ impl Desk {
                 button(("voice-permission", bit as usize))
                     .h(px(40.))
                     .px(px(13.))
-                    .bg(rgb(if allowed { 0x203832 } else { BUTTON }))
+                    .bg(rgb(if allowed { SELECTED } else { BUTTON }))
                     .child(icon(glyph, 16., color))
                     .child(text(label, 14., LIGHT))
                     .child(fill())
@@ -125,7 +125,7 @@ impl Desk {
     pub(super) fn call_strip(&self, c: &Call, cx: &mut Context<Self>) -> Div {
         let mic = c.live.mic;
         col()
-            .bg(rgb(0x203832))
+            .bg(rgb(SELECTED))
             .p(px(10.))
             .gap(px(6.))
             .child(
@@ -164,7 +164,7 @@ impl Desk {
             .when(c.live.sharing, |s| {
                 s.child(
                     button("stop-strip")
-                        .bg(rgb(0x542c37))
+                        .bg(rgb(DANGER))
                         .h(px(33.))
                         .child(icon("screen-share-off", 16., RED))
                         .child(bold("停止共享", 13., RED))
@@ -182,7 +182,7 @@ impl Desk {
                 button(("preset", i))
                     .w(px(121.))
                     .h(px(34.))
-                    .bg(rgb(if chosen { 0x204236 } else { BUTTON }))
+                    .bg(rgb(if chosen { SELECTED } else { BUTTON }))
                     .child(bold(label, 13., if chosen { MINT } else { LIGHT }))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.audio.prefs.quality = i;
@@ -195,12 +195,12 @@ impl Desk {
         let mut rates = row().gap(px(8.));
         for (i, label) in ["省流", "标准", "高清"].into_iter().enumerate() {
             let selected = self.audio.prefs.bitrate == i;
-            let rate = fourdm_screen::target_kbps(h, f, i).unwrap() as f32 / 1000.;
+            let rate = dusklink_screen::target_kbps(h, f, i).unwrap() as f32 / 1000.;
             rates = rates.child(
                 button(("bitrate", i))
                     .flex_1()
                     .h(px(37.))
-                    .bg(rgb(if selected { 0x204236 } else { BUTTON }))
+                    .bg(rgb(if selected { SELECTED } else { BUTTON }))
                     .child(text(
                         format!("{label} {rate} Mbps"),
                         13.,
@@ -337,7 +337,7 @@ impl Desk {
             }
             let peer = *n;
             let color = TINT[(*n as usize - 1) % 4];
-            let fg = if p.talking { MINT } else { LIGHT };
+            let fg = if p.talking { ACCENT } else { LIGHT };
             let name = if *n == c.me {
                 format!("{} (我)", p.name)
             } else if p.web {
@@ -355,9 +355,12 @@ impl Desk {
                     .relative()
                     .gap(px(9.))
                     .bg(rgb(if p.talking { SPEAKING } else { color }))
-                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(if p.talking { rgb(FOCUS) } else { rgba(LINE) })
+                    .rounded(px(10.))
                     .child(self.avatar(
                         *n,
+                        &p.name,
                         if small {
                             48.
                         } else if count <= 4 {
@@ -382,7 +385,7 @@ impl Desk {
                             .gap(px(6.))
                             .px(px(6.))
                             .max_w_full()
-                            .child(bold(name, 13., if p.talking { MINT } else { WHITE }).truncate())
+                            .child(bold(name, 13., WHITE).truncate())
                             .child(icon(
                                 if !p.connected {
                                     "refresh-cw"
@@ -444,8 +447,8 @@ impl Desk {
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(0x08090b))
-            .rounded(px(15.))
+            .bg(rgb(BG))
+            .rounded(px(10.))
             .overflow_hidden()
             .when(self.frame.is_none(), |s| {
                 s.child(row().absolute().inset_0().justify_center().child(text(
@@ -460,7 +463,7 @@ impl Desk {
                         .absolute()
                         .inset_0()
                         .size_full()
-                        .rounded(px(15.))
+                        .rounded(px(10.))
                         .object_fit(ObjectFit::Contain),
                 )
             })
@@ -470,7 +473,7 @@ impl Desk {
                     .left(px(13.))
                     .top(px(13.))
                     .rounded(px(9.))
-                    .bg(rgba(0x101117da))
+                    .bg(rgba(0x101112da))
                     .p(px(9.))
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded_full().bg(rgb(RED)))
@@ -487,7 +490,7 @@ impl Desk {
                     .right(px(12.))
                     .bottom(px(12.))
                     .size(px(38.))
-                    .bg(rgba(0x101117db))
+                    .bg(rgba(0x101112db))
                     .child(icon(
                         if c.expanded { "minimize" } else { "maximize" },
                         19.,
@@ -565,7 +568,7 @@ impl Desk {
                         col()
                             .w_full()
                             .items_center()
-                            .rounded(px(13.))
+                            .rounded(px(10.))
                             .bg(rgb(BUTTON))
                             .shadow_md()
                             .pt(px(7.))
@@ -589,8 +592,8 @@ impl Desk {
             .child(
                 button(id)
                     .size(px(45.))
-                    .rounded(px(13.))
-                    .bg(rgb(if input && off { 0x462a32 } else { BUTTON }))
+                    .rounded(px(10.))
+                    .bg(rgb(if input && off { DANGER } else { BUTTON }))
                     .child(icon(glyph, 21., if off { RED } else { WHITE }))
                     .on_click(cx.listener(move |s, _, _, _| s.call_key(action, true))),
             );
@@ -611,7 +614,7 @@ impl Desk {
         if !c.expanded {
             area = area.child(
                 section()
-                    .child(icon("volume-2", 21., MINT))
+                    .child(icon("volume-2", 19., LIGHT))
                     .child(bold(c.name.clone(), 17., WHITE).truncate())
                     .child(text(
                         if c.server == 0 && n < 2 {
@@ -741,8 +744,8 @@ impl Desk {
                             },
                         )
                         .h(px(45.))
-                        .rounded(px(13.))
-                        .when(share, |r| r.bg(rgb(RED)))
+                        .rounded(px(10.))
+                        .when(share, stop_button)
                         .on_click(cx.listener(move |s, _, w, cx| {
                             if share {
                                 s.command(Command::Stop);
@@ -768,7 +771,7 @@ impl Desk {
                 .child(
                     tool("sound-settings", "settings", "音频设置")
                         .size(px(45.))
-                        .rounded(px(13.))
+                        .rounded(px(10.))
                         .bg(rgb(BUTTON))
                         .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Sound, w, cx))),
                 );
@@ -776,11 +779,10 @@ impl Desk {
         area.child(stage)
             .child(
                 actions.child(
-                    button("leave-call")
+                    stop_button(control("leave-call"))
                         .px(px(17.))
                         .h(px(45.))
-                        .rounded(px(13.))
-                        .bg(rgb(0xe6525e))
+                        .rounded(px(10.))
                         .child(icon("phone-off", 20., WHITE))
                         .child(bold("离开", 14., WHITE))
                         .on_click(cx.listener(|s, _, w, cx| s.hangup(w, cx))),

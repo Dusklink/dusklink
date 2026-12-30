@@ -38,32 +38,25 @@ impl Section {
 
     pub fn scene(self, volumes: [u16; 3]) -> Scene {
         match self {
-            Self::Account => Scene::new(
-                "个人资料",
-                "管理头像、账号和当前连接。",
-                "user",
-                0x41438b,
-                Art::Orbit,
-            ),
+            Self::Account => {
+                Scene::new("个人资料", "管理头像、账号和当前连接。", "user", Art::Orbit)
+            }
             Self::Audio => Scene::new(
                 "语音与音频",
                 "选择通话设备，调整音量和麦克风处理。",
                 "headphones",
-                0x225da1,
                 Art::Mixer(volumes),
             ),
             Self::Screen => Scene::new(
                 "屏幕共享",
                 "观看和发起共享都需要 FFmpeg 插件。",
                 "screen-share",
-                0x3252ad,
                 Art::Layers,
             ),
             Self::Studio => Scene::new(
                 "变音工坊",
                 "为麦克风选择音色，独立调整音高和混合比例。",
                 "wand-sparkles",
-                0x7652da,
                 Art::Wave,
             ),
             #[cfg(windows)]
@@ -71,35 +64,27 @@ impl Section {
                 "游戏浮窗",
                 "在游戏中查看发言人、静音和共享状态。",
                 "gamepad-2",
-                0x8a427b,
                 Art::Wave,
             ),
-            Self::Window => Scene::new(
-                "窗口行为",
-                "选择关闭窗口时的操作。",
-                "monitor",
-                0x41438b,
-                Art::Layers,
-            ),
+            Self::Window => {
+                Scene::new("窗口行为", "选择关闭窗口时的操作。", "monitor", Art::Layers)
+            }
             Self::Keys => Scene::new(
                 "快捷键",
                 "点击快捷键后按键盘或鼠标侧键，Esc 取消，退格键清除。",
                 "keyboard",
-                0x525796,
                 Art::Keys,
             ),
             Self::Plugins => Scene::new(
                 "命令与扩展",
                 "在聊天输入框中使用已加载的命令。",
                 "puzzle",
-                0x804589,
                 Art::Network,
             ),
             Self::Updates => Scene::new(
                 "版本更新",
                 "检查新版本并设置自动下载。",
                 "refresh-cw",
-                0x126766,
                 Art::Layers,
             ),
         }
@@ -173,7 +158,7 @@ impl Desk {
         let name = st(&self.user, "name");
         let link = self.client.secure();
         let profile = col()
-            .rounded(px(20.))
+            .rounded(px(12.))
             .bg(rgb(PANEL))
             .overflow_hidden()
             .flex_shrink_0()
@@ -182,7 +167,7 @@ impl Desk {
                     .w_full()
                     .h(px(if small { 126. } else { 185. }))
                     .object_fit(ObjectFit::Cover)
-                    .rounded_t(px(20.)),
+                    .rounded_t(px(12.)),
             )
             .child(
                 row()
@@ -198,7 +183,7 @@ impl Desk {
                             .rounded_full()
                             .justify_center()
                             .bg(rgb(PANEL))
-                            .child(self.avatar(uid, 92.))
+                            .child(self.avatar(uid, &name, 92.))
                             .child(
                                 div()
                                     .absolute()
@@ -229,7 +214,7 @@ impl Desk {
                         r.child(
                             chip("portrait", "image", "更换头像")
                                 .mb(px(4.))
-                                .bg(rgb(PRIMARY))
+                                .bg(rgb(SELECTED))
                                 .on_click(cx.listener(|s, _, _, cx| s.choose_avatar(cx))),
                         )
                         .when(
@@ -248,8 +233,8 @@ impl Desk {
             );
         let mut links = row().gap(px(14.));
         for (i, (section, copy, tint)) in [
-            (Section::Audio, "设备与麦克风处理", 0x87caff),
-            (Section::Studio, "音色预设与本地试听", 0xc0a3ff),
+            (Section::Audio, "设备与麦克风处理", LIGHT),
+            (Section::Studio, "音色预设与本地试听", LIGHT),
         ]
         .into_iter()
         .enumerate()
@@ -262,12 +247,12 @@ impl Desk {
                     .gap(px(14.))
                     .h(px(if small { 72. } else { 92. }))
                     .px(px(18.))
-                    .rounded(px(16.))
+                    .rounded(px(10.))
                     .bg(rgb(PANEL))
                     .child(
                         row()
                             .size(px(43.))
-                            .rounded(px(14.))
+                            .rounded(px(10.))
                             .bg(rgb(tint).opacity(0.14))
                             .justify_center()
                             .child(icon(entry.icon, 22., tint)),
@@ -293,7 +278,7 @@ impl Desk {
                     .child(bold("账号与连接", 16., WHITE))
                     .child(
                         col()
-                            .rounded(px(16.))
+                            .rounded(px(10.))
                             .bg(rgb(PANEL))
                             .px(px(21.))
                             .child(
@@ -372,11 +357,7 @@ impl Desk {
                 .w_full()
                 .h(px(step - 4.))
                 .rounded(px(12.))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rgb(0x41366d), 0.),
-                    linear_color_stop(rgb(0x302b50), 1.),
-                ))
+                .bg(rgb(SELECTED))
                 .child(
                     div()
                         .absolute()
@@ -385,7 +366,7 @@ impl Desk {
                         .h(px(18.))
                         .w(px(3.))
                         .rounded_full()
-                        .bg(rgb(ACCENT)),
+                        .bg(rgb(FOCUS)),
                 ),
         );
         for (i, section) in Section::all().into_iter().enumerate() {
@@ -433,7 +414,7 @@ impl Desk {
             .flex_shrink_0()
             .px(px(16.))
             .py(px(if compact { 12. } else { 22. }))
-            .bg(rgb(0x161725))
+            .bg(rgb(PANEL))
             .child(
                 row()
                     .h(px(48.))
@@ -444,7 +425,7 @@ impl Desk {
                             .size(px(36.))
                             .justify_center()
                             .rounded(px(12.))
-                            .bg(rgb(PRIMARY))
+                            .bg(rgb(SELECTED))
                             .child(icon("settings", 21., WHITE)),
                     )
                     .child(bold("设置", 22., WHITE)),
@@ -516,9 +497,9 @@ impl Desk {
                     badge("未安装", ACCENT, BUTTON)
                 };
                 let description = if cfg!(windows) {
-                    "从当前 4dm 服务器下载，校验后安装到当前用户目录。语音和聊天无需插件。"
+                    "从当前 Dusklink 服务器下载，校验后安装到当前用户目录。语音和聊天无需插件。"
                 } else {
-                    "从当前 4dm 服务器下载并校验。发起共享时请允许 4dm 录制屏幕，观看无需录屏权限。"
+                    "从当前 Dusklink 服务器下载并校验。发起共享时请允许 Dusklink 录制屏幕，观看无需录屏权限。"
                 };
                 content
                     .child(
@@ -642,7 +623,7 @@ impl Desk {
                     )),
                 ),
             Section::Updates => content
-                .child(bold("4dm 桌面客户端", 18., WHITE))
+                .child(bold("Dusklink 桌面客户端", 18., WHITE))
                 .child(self.update_panel(cx)),
             Section::Keys => self.shortcut_page(cx),
         };
@@ -704,16 +685,11 @@ impl Desk {
                     row()
                         .h(px(119.))
                         .px(px(24.))
-                        .rounded(px(18.))
+                        .rounded(px(12.))
                         .overflow_hidden()
-                        .bg(linear_gradient(
-                            105.,
-                            linear_color_stop(rgb(0x272341), 0.),
-                            linear_color_stop(
-                                rgb(0x191c30).blend(rgb(scene.color).opacity(0.52)),
-                                1.,
-                            ),
-                        ))
+                        .bg(rgb(SURFACE))
+                        .border_1()
+                        .border_color(rgba(LINE))
                         .child(
                             col()
                                 .flex_1()
@@ -723,7 +699,7 @@ impl Desk {
                         )
                         .child(self.motion.art(scene.art)),
                 )
-                .child(content.p(px(21.)).rounded(px(17.)).bg(rgb(PANEL)));
+                .child(content.p(px(21.)).rounded(px(10.)).bg(rgb(PANEL)));
         }
         let page = col()
             .flex_1()
@@ -747,11 +723,7 @@ impl Desk {
             .w_full()
             .occlude()
             .justify_center()
-            .bg(linear_gradient(
-                140.,
-                linear_color_stop(rgb(0x1c1a32), 0.),
-                linear_color_stop(rgb(0x0c0e18), 1.),
-            ))
+            .bg(rgb(BG))
             .px(px(if narrow { 18. } else { 38. }))
             .py(px(if compact { 10. } else { 26. }))
             .child(
@@ -762,9 +734,11 @@ impl Desk {
                     .max_h(px(875.))
                     .items_start()
                     .bg(rgb(BG))
-                    .rounded(px(23.))
+                    .border_1()
+                    .border_color(rgba(LINE))
+                    .rounded(px(10.))
                     .overflow_hidden()
-                    .child(sidebar.rounded_l(px(23.)))
+                    .child(sidebar.rounded_l(px(16.)))
                     .child(page),
             )
     }

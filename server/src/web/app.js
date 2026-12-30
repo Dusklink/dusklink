@@ -143,7 +143,7 @@ function promptForm(title, hint, fn, value = "", multiline = false, extra = null
   modal(title, form);
   input.focus();
 }
-let me = JSON.parse(sessionStorage.getItem("4dm") || "null"),
+let me = JSON.parse(sessionStorage.getItem("dusklink") || "null"),
   register = false;
 let servers = [],
   friends = [],
@@ -166,7 +166,7 @@ const server = () => servers.find((s) => s.id === serverId);
 const scope = () => (room?.kind ? { channel: room.id } : { user: room.id });
 const key = () => JSON.stringify([serverId, room.id, view.thread || 0]);
 const can = (mask) => !room?.kind || !!(server()?.permissions & mask);
-const draftKey = "4dm-drafts";
+const draftKey = "dusklink-drafts";
 function persist() {
   try {
     // Files and quoted message bodies stay in memory. Keep the intended
@@ -284,15 +284,14 @@ async function api(op, args = {}, keepalive = false, signal = null) {
 function reset() {
   sessionStorage.removeItem(draftKey);
   drafts.clear();
-  sessionStorage.removeItem("4dm");
+  sessionStorage.removeItem("dusklink");
   location.reload();
 }
 const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const dark = matchMedia("(prefers-color-scheme: dark)");
 function animate(node, frames, duration = 280) {
   if (!reduced.matches && !root.classList.contains("still"))
-    node.animate(frames, { duration, easing: "cubic-bezier(.2,.8,.2,1)" });
+    node.animate(frames, { duration, easing: "cubic-bezier(.22,1,.36,1)" });
 }
 function toggleIcon(id, name, title) {
   const button = $(id);
@@ -301,25 +300,22 @@ function toggleIcon(id, name, title) {
   button.replaceChildren(icon(name));
 }
 function applyTheme() {
-  const choice = localStorage.getItem("4dm-theme");
-  const night = choice ? choice === "dark" : dark.matches;
+  const choice = localStorage.getItem("dusklink-theme");
+  const night = choice !== "light";
   root.classList.toggle("dark", night);
-  document.querySelector('meta[name="theme-color"]').content = night ? "#0e1124" : "#edeffa";
+  document.querySelector('meta[name="theme-color"]').content = night ? "#08090a" : "#f7f8f8";
   for (const id of ["gateTheme", "theme"])
     toggleIcon(id, night ? "sun" : "moon", night ? "切换浅色模式" : "切换深色模式");
 }
-dark.onchange = applyTheme;
 applyTheme();
-$("gateTheme").onclick = $("theme").onclick = (event) => {
-  localStorage.setItem("4dm-theme", root.classList.contains("dark") ? "light" : "dark");
+$("gateTheme").onclick = $("theme").onclick = () => {
+  localStorage.setItem("dusklink-theme", root.classList.contains("dark") ? "light" : "dark");
   if (document.startViewTransition && !reduced.matches && !root.classList.contains("still")) {
-    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
-    root.style.setProperty("--origin", `${left + width / 2}px ${top + height / 2}px`);
     document.startViewTransition(applyTheme);
   } else applyTheme();
 };
 function applyMotion() {
-  const still = reduced.matches || localStorage.getItem("4dm-still") === "1";
+  const still = reduced.matches || localStorage.getItem("dusklink-still") === "1";
   root.classList.toggle("still", still);
   $("motion").hidden = reduced.matches;
   toggleIcon("motion", still ? "play" : "pause", still ? "开启动效" : "暂停动效");
@@ -327,7 +323,7 @@ function applyMotion() {
 reduced.onchange = applyMotion;
 applyMotion();
 $("motion").onclick = () => {
-  localStorage.setItem("4dm-still", root.classList.contains("still") ? "0" : "1");
+  localStorage.setItem("dusklink-still", root.classList.contains("still") ? "0" : "1");
   applyMotion();
 };
 function updateClock() {
@@ -351,8 +347,8 @@ function showPassword(show) {
 }
 showPassword(false);
 $("reveal").onclick = () => showPassword($("password").type === "password");
-$("switchAuth").onclick = () => {
-  register = !register;
+function showAuth(createAccount) {
+  register = createAccount;
   showPassword(false);
   animate($("authTitle"), [
     { opacity: 0, transform: "translateY(9px)" },
@@ -363,7 +359,9 @@ $("switchAuth").onclick = () => {
   $("submitAuth").firstElementChild.textContent = register ? "注册并进入" : "登录";
   $("switchAuth").textContent = register ? "已有账号？返回登录" : "没有账号？创建账号";
   $("authError").textContent = "";
-};
+}
+$("switchAuth").onclick = () => showAuth(!register);
+if (new URLSearchParams(location.search).get("register") === "1") showAuth(true);
 $("auth").onsubmit = async (event) => {
   event.preventDefault();
   $("switchAuth").disabled = $("submitAuth").disabled = true;
@@ -374,7 +372,7 @@ $("auth").onsubmit = async (event) => {
     });
     $("password").value = "";
     sessionStorage.removeItem(draftKey);
-    sessionStorage.setItem("4dm", JSON.stringify(me));
+    sessionStorage.setItem("dusklink", JSON.stringify(me));
     await enter();
   } catch (e) {
     $("authError").textContent = e.message;
@@ -546,7 +544,7 @@ function heading(title, fn) {
   if (fn) h.append(btn("添加" + title, "add", fn));
   return h;
 }
-// Keep the moving highlight behind the labels and leave hit targets in place.
+// Fade in only the new highlight when the selection moves.
 function switchRows(container, nodes, selector) {
   const old = container.querySelector(selector)?.getBoundingClientRect();
   container.replaceChildren(...nodes);
@@ -563,11 +561,8 @@ function switchRows(container, nodes, selector) {
   const next = selected.getBoundingClientRect();
   if (!next.width || (old.x === next.x && old.y === next.y)) return;
   selected.animate(
-    [
-      { transform: `translate(${old.x - next.x}px,${old.y - next.y}px) scaleX(${old.width / next.width})` },
-      { transform: "none" },
-    ],
-    { pseudoElement: "::before", duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" },
+    [{ opacity: 0 }, { opacity: 1 }],
+    { pseudoElement: "::before", duration: 180, easing: "cubic-bezier(.22,1,.36,1)" },
   );
 }
 function drawNav() {
@@ -585,7 +580,7 @@ function drawNav() {
     }),
   );
   $("home").classList.toggle("selected", !serverId);
-  $("sideTitle").textContent = server()?.name || "4dm 社区";
+  $("sideTitle").textContent = server()?.name || "Dusklink 社区";
   $("manage").hidden = !server();
   $("editChannel").hidden = !room?.kind || !(server()?.permissions & 128);
   $("invite").hidden = !server()?.invite;
@@ -736,18 +731,18 @@ async function watchRoom(signal) {
   }
 }
 const covers = {
-  all: ["全部消息", "跨社区查找频道消息与私信。", "#464788", "chat"],
-  unread: ["未读消息", "从上次读到的位置继续。", "#255393", "inbox"],
-  replies: ["回复我的", "回到有人回应你的对话。", "#087066", "reply"],
-  saved: ["我的收藏", "重温你标记过的消息。", "#983762", "saved"],
-  files: ["共享文件", "按文件名、社区或发送者查找。", "#905228", "file"],
-  pinned: ["置顶消息", "查看频道里置顶的内容。", "#64419d", "pinned"],
+  all: ["全部消息", "跨社区查找频道消息与私信。", "chat"],
+  unread: ["未读消息", "从上次读到的位置继续。", "inbox"],
+  replies: ["回复我的", "回到有人回应你的对话。", "reply"],
+  saved: ["我的收藏", "重温你标记过的消息。", "saved"],
+  files: ["共享文件", "按文件名、社区或发送者查找。", "file"],
+  pinned: ["置顶消息", "查看频道里置顶的内容。", "pinned"],
 };
 function inboxArt(filter) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 240 128");
   svg.setAttribute("aria-hidden", "true");
-  const tones = ["#ffce91", "#ff9eb6", "#93f3de", "#bec4ff", "#fff"];
+  const tones = ["#72767e", "#8a8f98", "#a1a4a9", "#c9cbd1", "#f7f8f8"];
   function shape(tag, attrs, delay) {
     const part = document.createElementNS(svg.namespaceURI, tag);
     for (const [name, value] of Object.entries(attrs)) part.setAttribute(name, value);
@@ -798,7 +793,7 @@ function inboxArt(filter) {
       shape("circle", { cx, cy, r: 3 + (i % 5), fill: tones[i % 5] }, i * 24);
     }
     shape("circle", { cx: 120, cy: 64, r: 12, fill: "#fff" }, 0);
-    shape("circle", { cx: 120, cy: 64, r: 5, fill: covers[filter][2] }, 100);
+    shape("circle", { cx: 120, cy: 64, r: 5, fill: "#191a1b" }, 100);
   }
   return svg;
 }
@@ -806,8 +801,7 @@ function drawCover(filter) {
   const cover = $("inboxCover");
   if (cover.dataset.filter === filter) return;
   cover.dataset.filter = filter;
-  const [title, caption, color, glyph] = covers[filter];
-  cover.style.backgroundColor = color;
+  const [title, caption, glyph] = covers[filter];
   cover.replaceChildren(
     el(
       "div",
@@ -1008,7 +1002,7 @@ function inboxItems({ items, more }) {
     return [
       empty(
         "people",
-        "欢迎来到 4dm",
+        "欢迎来到 Dusklink",
         "创建一个社区，或通过朋友分享的邀请码加入。",
         textBtn("创建或加入社区", addServer, "primary"),
         textBtn("添加好友", () => addFriend()),
@@ -1487,6 +1481,11 @@ async function sync() {
 }
 async function enter() {
   await openServer();
+  const url = new URL(location.href);
+  if (url.searchParams.has("register")) {
+    url.searchParams.delete("register");
+    history.replaceState(null, "", url);
+  }
   $("gate").hidden = true;
   $("shell").hidden = false;
   sync.tick = 1;
@@ -1497,6 +1496,10 @@ async function start() {
   try {
     info = await api("hello");
     $("switchAuth").hidden = !info.registration;
+    if (!info.registration && register) {
+      showAuth(false);
+      $("authError").textContent = "社区未开放注册，请使用已有账号登录。";
+    }
     if (me) {
       restore();
       await enter();

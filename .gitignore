@@ -1,4 +1,5 @@
 target/
+.DS_Store
 /.build/
 /dist*/
 *.sqlite3
@@ -11,6 +12,7 @@ target/
 *.pem
 *.key
 *.pfx
+/caddy-certs/
 *.zip
 __pycache__/
 .env
@@ -18,5 +20,5 @@ __pycache__/
 /native-screen/vendor/ffmpeg-*.7z
 /native-screen/vendor/ffmpeg-*.tar.xz
 /native-screen/vendor/*.part
-4dm-components/
-4dm-updates/
+dusklink-components/
+dusklink-updates/

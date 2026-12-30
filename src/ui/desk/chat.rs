@@ -479,7 +479,7 @@ impl Desk {
         if own || self.data.can(perm::MODERATE) {
             menu = menu.child(
                 chip("delete-now", "trash", "删除消息")
-                    .bg(rgb(0x482a33))
+                    .bg(rgb(DANGER))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.open(Dialog::Confirm("delete_message", mid), w, cx)
                     })),
@@ -495,7 +495,7 @@ impl Desk {
             .h(px(39.))
             .rounded(px(9.))
             .gap(px(9.))
-            .bg(rgb(0x1b332e))
+            .bg(rgb(SURFACE))
             .flex_shrink_0()
             .child(icon("reply", 16., MINT))
             .child(
@@ -569,7 +569,7 @@ impl Desk {
             "正在查看历史消息".into()
         };
         row()
-            .bg(rgb(0x1b332e))
+            .bg(rgb(SURFACE))
             .h(px(44.))
             .px(px(16.))
             .gap(px(9.))
@@ -618,7 +618,7 @@ impl Desk {
                         button("read-through")
                             .h(px(30.))
                             .px(px(9.))
-                            .bg(rgb(0x285446))
+                            .bg(rgb(SELECTED))
                             .child(icon("check", 15., MINT))
                             .child(text("读到这里", 13., WHITE))
                             .tooltip(|w, c| {
@@ -653,7 +653,7 @@ impl Desk {
         };
         row().justify_center().py(px(5.)).child(
             chip("new-messages", "arrow-down", &label)
-                .bg(rgb(0x225043))
+                .bg(rgb(SELECTED))
                 .on_click(cx.listener(|s, _, win, cx| s.browse(String::new(), None, win, cx))),
         )
     }

@@ -191,7 +191,7 @@ export function browserCall({ $, el, btn, api, notice, refresh }) {
     if (p.native) {
       p.tile.caption.textContent = user.name + " · 正在连接中继";
       pc.ondatachannel = ({ channel }) => {
-        if (channel.label !== "echo/state") return channel.close();
+        if (channel.label !== "dusklink/state") return channel.close();
         p.state = channel;
         channel.binaryType = "arraybuffer";
         channel.onopen = () => sendMic(c, p);

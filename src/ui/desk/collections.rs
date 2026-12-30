@@ -1,5 +1,5 @@
 use super::*;
-use fourdm_server::social::REACTIONS;
+use dusklink_server::social::REACTIONS;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Collection {
@@ -56,7 +56,7 @@ impl Desk {
             let active = self.history.collection == Some(filter);
             tools = tools.child(
                 tool(filter.key(), filter.icon(), filter.label())
-                    .when(active, |b| b.bg(rgb(0x336253)))
+                    .when(active, |b| b.bg(rgb(SELECTED)))
                     .on_click(cx.listener(move |s, _, win, cx| {
                         s.browse(String::new(), (!active).then_some(filter), win, cx);
                     })),
@@ -101,7 +101,7 @@ impl Desk {
             choices = choices.child(
                 button(("respond", i))
                     .size(px(41.))
-                    .bg(rgb(if mine { 0x235344 } else { BUTTON }))
+                    .bg(rgb(if mine { SELECTED } else { BUTTON }))
                     .child(text(symbol, 21., WHITE))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.change_message(mid, "set_reaction", Some(symbol), cx);
@@ -158,7 +158,7 @@ impl Desk {
                     .px(px(8.))
                     .h(px(27.))
                     .gap(px(5.))
-                    .bg(rgb(if mine { 0x1b3b33 } else { BUTTON }))
+                    .bg(rgb(if mine { SURFACE } else { BUTTON }))
                     .child(text(symbol, 15., WHITE))
                     .child(bold(
                         count.to_string(),

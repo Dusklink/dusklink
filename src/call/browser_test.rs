@@ -13,7 +13,7 @@ fn browser_voice_round_trip() {
         addr: tcp.local_addr().unwrap().to_string(),
         ..Default::default()
     };
-    let server = fourdm_server::Server::open(std::path::Path::new(":memory:")).unwrap();
+    let server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
     server.start_web(http, None).unwrap();
     thread::spawn(move || server.run(tcp));
     let user = client
@@ -48,7 +48,7 @@ fn browser_voice_round_trip() {
     let mut mic = false;
     let mut echoed = 0;
     let mut decoded = false;
-    let mut audio = Audio::configured(None, Some("4dm-test-no-speaker"));
+    let mut audio = Audio::configured(None, Some("dusklink-test-no-speaker"));
     audio.deafen(true);
     let result = loop {
         if let Some(done) = child.try_wait().unwrap() {
@@ -124,7 +124,7 @@ fn native_and_turn_share_tls_port() {
     let key = temp.path().join("test.key");
     std::fs::write(&chain, cert.cert.pem()).unwrap();
     std::fs::write(&key, cert.signing_key.serialize_pem()).unwrap();
-    let server = fourdm_server::Server::default()
+    let server = dusklink_server::Server::default()
         .with_tls(&chain, &key)
         .unwrap();
     thread::spawn(move || server.run(listener));

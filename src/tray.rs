@@ -42,7 +42,7 @@ pub fn hide(window: &Window) -> bool {
     for (slot, ch) in data
         .szTip
         .iter_mut()
-        .zip("4dm · 点击打开，右键退出".encode_utf16())
+        .zip("Dusklink · 点击打开，右键退出".encode_utf16())
     {
         *slot = ch;
     }
@@ -83,8 +83,8 @@ fn menu(hwnd: HWND) -> i32 {
         if menu.is_null() {
             return 0;
         }
-        AppendMenuW(menu, MF_STRING, RESTORE as usize, w!("打开 4dm"));
-        AppendMenuW(menu, MF_STRING, EXIT as usize, w!("退出 4dm"));
+        AppendMenuW(menu, MF_STRING, RESTORE as usize, w!("打开 Dusklink"));
+        AppendMenuW(menu, MF_STRING, EXIT as usize, w!("退出 Dusklink"));
         SetForegroundWindow(hwnd);
         let choice = TrackPopupMenu(
             menu,

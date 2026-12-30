@@ -22,7 +22,7 @@ const MOVE: i32 = 2;
 const MUTE: i32 = 3;
 const DEAF: i32 = 4;
 const ROWS: usize = 4;
-const CLASS: *const u16 = w!("4dm.Overlay.0.7");
+const CLASS: *const u16 = w!("Dusklink.Overlay.0.7");
 const WIDTH: i32 = 350;
 const MINT: u32 = 0x69ebbe;
 const MUTED: u32 = 0xa8b0be;
@@ -88,7 +88,7 @@ impl Overlay {
         let (tx, commands) = mpsc::sync_channel(4);
         let (ready, rx) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
-            .name("4dm-overlay".into())
+            .name("dusklink-overlay".into())
             .spawn(move || unsafe {
                 let hwnd = match create() {
                     Ok(hwnd) => hwnd,
@@ -247,7 +247,7 @@ unsafe fn create() -> Result<HWND, String> {
         let hwnd = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW,
             CLASS,
-            w!("4dm 游戏浮窗"),
+            w!("Dusklink 游戏浮窗"),
             WS_POPUP,
             0,
             0,
@@ -393,8 +393,8 @@ unsafe fn paint(hwnd: HWND, panel: &Panel) {
             SelectObject(dc, old);
             DeleteObject(font);
         };
-        label("4dm", 49, 10, 16, MINT, true);
-        label(&panel.title, 101, 10, 14, 0xf1f5fa, true);
+        label("Dusklink", 49, 10, 16, MINT, true);
+        label(&panel.title, 131, 10, 14, 0xf1f5fa, true);
         if panel.lines.is_empty() {
             label("等待新消息…", 16, 50, 13, MUTED, false);
         }
@@ -452,7 +452,10 @@ mod tests {
         let overlay = Overlay::start().unwrap();
         let hint = overlay.shortcuts();
         let hwnd = overlay.hwnd as HWND;
-        overlay.update("测试频道", &["4dm · 语音通话".into(), "消息预览".into()]);
+        overlay.update(
+            "测试频道",
+            &["Dusklink · 语音通话".into(), "消息预览".into()],
+        );
         let wait = || thread::sleep(Duration::from_millis(180));
         wait();
         unsafe {

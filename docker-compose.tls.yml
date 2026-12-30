@@ -1,0 +1,57 @@
+# Existing 1.0.5 installation (server/docs/caddy.md). Before the first start, run as root:
+# install -d -m 700 -o 10001 -g 10001 ./caddy-certs
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    # Match the server UID so it can read the private key at mode 0600.
+    user: "10001:10001"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "80"
+    environment:
+      DUSKLINK_DOMAIN: &domain dusklink.lnatpunblhna.org
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./caddy-certs:/data/caddy/certificates:z
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  4dm-server:
+    image: localhost/4dm-server:1.0.5
+    container_name: 4dm-server
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - caddy
+    entrypoint: ["/bin/sh", "/usr/local/bin/dusklink-tls.sh"]
+    command:
+      - 4dm-server
+      - 0.0.0.0:47830
+      - --web
+      - 0.0.0.0:8787
+      - --db
+      - /data/4dm.sqlite3
+    ports:
+      - "0.0.0.0:47830:47830/tcp"
+    volumes:
+      - ./data:/data:Z
+      - ./backup:/backup:Z
+      - ./dusklink-tls.sh:/usr/local/bin/dusklink-tls.sh:ro,Z
+      - ./caddy-certs:/certs:ro,z
+    environment:
+      TZ: Asia/Shanghai
+      DUSKLINK_DOMAIN: *domain
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

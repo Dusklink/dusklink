@@ -1,4 +1,4 @@
-name: 4dm
+name: Dusklink
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -76,10 +76,10 @@ jobs:
       - name: Verify DMG checksum
         run: |
           cd dist-macos
-          shasum -a 256 -c 4dm-macOS-${{ matrix.arch }}.dmg.sha256
+          shasum -a 256 -c Dusklink-macOS-${{ matrix.arch }}.dmg.sha256
       - uses: actions/upload-artifact@v6
         with:
-          name: 4dm-macOS-${{ matrix.arch }}
+          name: Dusklink-macOS-${{ matrix.arch }}
           path: dist-macos/*.dmg*
           if-no-files-found: error
           compression-level: 0
@@ -119,7 +119,7 @@ jobs:
       - name: Upload Windows packages and checksums
         uses: actions/upload-artifact@v6
         with:
-          name: 4dm-Windows-x64
+          name: Dusklink-Windows-x64
           path: *windows-packages
           if-no-files-found: error
           compression-level: 0
@@ -128,13 +128,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked -p fourdm-server
+      - run: cargo test --locked -p dusklink-server
       - name: Test browser chat and calls with simulated devices
         run: |
           npm install --prefix "$RUNNER_TEMP/web-test" --ignore-scripts playwright-core@1.66.1
           export NODE_PATH="$RUNNER_TEMP/web-test/node_modules"
           export CHROMIUM="$(command -v google-chrome)"
-          node server/tests/browser.cjs target/debug/4dm-server
+          node server/tests/browser.cjs target/debug/dusklink-server
       - id: compose
         run: echo "image=$(docker compose config --images server)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -146,8 +146,8 @@ jobs:
           file: server/Dockerfile
           tags: ${{ steps.compose.outputs.image }}
           load: true
-          cache-from: type=gha,scope=4dm-server
-          cache-to: type=gha,scope=4dm-server,mode=min,ignore-error=true
+          cache-from: type=gha,scope=dusklink-server
+          cache-to: type=gha,scope=dusklink-server,mode=min,ignore-error=true
       - run: docker compose up -d --no-build
       - name: Check protocol and storage after restart
         run: |
@@ -160,17 +160,17 @@ jobs:
         shell: bash
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("server/Cargo.toml", "rb"))["package"]["version"])')
-          image="localhost/4dm-server:$version"
+          image="localhost/dusklink-server:$version"
           docker tag "$(docker compose images -q server)" "$image"
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
-          docker save "$image" | gzip -n > 4dm-server-linux-amd64.tar.gz
-          sha256sum 4dm-server-linux-amd64.tar.gz > SHA256SUMS-linux.txt
+          docker save "$image" | gzip -n > dusklink-server-linux-amd64.tar.gz
+          sha256sum dusklink-server-linux-amd64.tar.gz > SHA256SUMS-linux.txt
       - uses: actions/upload-artifact@v6
         if: github.event_name != 'pull_request'
         with:
-          name: 4dm-server-linux-amd64
+          name: dusklink-server-linux-amd64
           path: |
-            4dm-server-linux-amd64.tar.gz
+            dusklink-server-linux-amd64.tar.gz
             SHA256SUMS-linux.txt
           if-no-files-found: error
           compression-level: 0

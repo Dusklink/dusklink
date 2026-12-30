@@ -17,7 +17,7 @@ impl Updates {
         self.ready = false;
         self.last = None;
         self.release = None;
-        self.status = "从当前 4dm 服务器获取正式版".into();
+        self.status = "从当前 Dusklink 服务器获取正式版".into();
     }
     pub(super) fn new() -> Self {
         update::cleanup();
@@ -28,7 +28,7 @@ impl Updates {
             last: None,
             release: None,
             ready: false,
-            status: "从当前 4dm 服务器获取正式版".into(),
+            status: "从当前 Dusklink 服务器获取正式版".into(),
         }
     }
 }
@@ -109,7 +109,7 @@ impl Desk {
                 match result {
                     Ok(()) => {
                         s.updates.status = if cfg!(target_os = "macos") {
-                            "校验通过，打开磁盘映像后将 4dm 拖到原位置替换"
+                            "校验通过，打开磁盘映像后将 Dusklink 拖到原位置替换"
                         } else {
                             "校验通过，退出后安装"
                         }

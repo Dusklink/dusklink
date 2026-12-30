@@ -26,10 +26,7 @@ pub fn binary() -> Option<PathBuf> {
     if let Some(resolve) = RESOLVER.get() {
         return resolve();
     }
-    if let Some(p) = env::var_os("FOURDM_FFMPEG")
-        .or_else(|| env::var_os("ECHO_FFMPEG"))
-        .map(PathBuf::from)
-    {
+    if let Some(p) = env::var_os("DUSKLINK_FFMPEG").map(PathBuf::from) {
         return (p.is_absolute() && p.is_file()).then_some(p);
     }
     #[cfg(windows)]

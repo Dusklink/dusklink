@@ -38,7 +38,7 @@ fn tls_config() -> io::Result<Arc<ClientConfig>> {
     if let Some(config) = CONFIG.get() {
         return Ok(config.clone());
     }
-    let config = make_config(std::env::var_os("FOURDM_CA_FILE").map(Into::into))?;
+    let config = make_config(std::env::var_os("DUSKLINK_CA_FILE").map(Into::into))?;
     Ok(CONFIG.get_or_init(|| config).clone())
 }
 pub(crate) fn make_config(extra: Option<std::path::PathBuf>) -> io::Result<Arc<ClientConfig>> {
@@ -104,10 +104,10 @@ impl Client {
         wait: Duration,
     ) -> Result<(u32, Box<dyn Tunnel>), String> {
         if self.addr.is_empty() {
-            return Err("请先连接 4dm 服务器".into());
+            return Err("请先连接 Dusklink 服务器".into());
         }
         let mut stream = self
-            .stream(fourdm_server::protocol::COMPONENT)
+            .stream(dusklink_server::protocol::COMPONENT)
             .map_err(|e| self.connection_error(&e))?;
         stream
             .socket()
@@ -121,7 +121,7 @@ impl Client {
             .map_err(|e| match e.kind() {
                 io::ErrorKind::UnexpectedEof
                 | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::BrokenPipe => "服务器未响应下载请求，请确认已升级 4dm 服务端",
+                | io::ErrorKind::BrokenPipe => "服务器未响应下载请求，请确认已升级 Dusklink 服务端",
                 _ => "服务器准备文件超时或连接中断，请重试",
             })?;
         stream
@@ -210,7 +210,7 @@ impl Client {
             _ if self.secure() => format!("TLS 连接失败，请检查地址、证书和服务端 ({e})"),
             io::ErrorKind::InvalidInput => "请使用 IP:端口 或 域名:端口 格式".to_owned(),
             io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
-                "服务端版本不兼容，请使用 4dm 1.0".to_owned()
+                "服务端版本不兼容，请使用 Dusklink 1.0".to_owned()
             }
             _ => format!("连接失败，请检查服务端与网络 ({})", e.kind()),
         }
@@ -237,8 +237,8 @@ fn lost_send_ack_reuses_the_same_payload_and_nonce() {
             let (mut socket, _) = listener.accept().unwrap();
             let mut header = [0; 5];
             socket.read_exact(&mut header).unwrap();
-            assert_eq!(&header, b"ECH2\x03");
-            socket.write_all(b"ECH2").unwrap();
+            assert_eq!(&header, b"DUSK\x03");
+            socket.write_all(b"DUSK").unwrap();
             let mut len = [0; 4];
             socket.read_exact(&mut len).unwrap();
             let mut bytes = vec![0; u32::from_be_bytes(len) as usize];
@@ -261,7 +261,7 @@ fn lost_send_ack_reuses_the_same_payload_and_nonce() {
 }
 
 #[cfg(test)]
-pub(crate) fn local_server(mut server: fourdm_server::Server, tls: bool) -> Client {
+pub(crate) fn local_server(mut server: dusklink_server::Server, tls: bool) -> Client {
     use std::{fs, net::TcpListener, thread};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = Client {

@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const MANIFEST: &str = "4dm-updates.json";
+pub const MANIFEST: &str = "dusklink-updates.json";
 pub const MAX_MANIFEST: u64 = 64 * 1024;
 pub const MAX_SIZE: u64 = 256 * 1024 * 1024;
 pub const PUBLIC_KEY: &str = include_str!("update.pub");
@@ -105,7 +105,7 @@ impl Release {
     }
 }
 
-const RELEASES: &str = "https://github.com/lnatpunblhna/4dm/releases";
+const RELEASES: &str = "https://github.com/Dusklink/dusklink/releases";
 const TTL: Duration = Duration::from_secs(900);
 
 #[derive(Default)]
@@ -142,7 +142,7 @@ fn fetch(url: String, seconds: u64) -> io::Result<reqwest::blocking::Response> {
             }
         }))
         .https_only(true)
-        .user_agent("4dm-server-updates")
+        .user_agent("dusklink-server-updates")
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(seconds))
         .build()
@@ -206,7 +206,7 @@ impl Feed {
         let Some(root) = root else {
             return error(stream, COMPONENT_UNAVAILABLE);
         };
-        let local = root.with_file_name("4dm-updates");
+        let local = root.with_file_name("dusklink-updates");
         // An explicit local feed is authoritative, including on verification failure.
         let (manifest, online) = match File::open(local.join(MANIFEST)) {
             Ok(file) => (read_manifest(file).map(Some), false),
