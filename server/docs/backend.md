@@ -1,4 +1,4 @@
-# Dusklink 1.0.7 服务端与接口
+# Dusklink 1.0.8 服务端与接口
 
 ## 社区身份组权限
 
@@ -53,7 +53,7 @@ cargo build --release --locked -p dusklink-server
 
 - **本地分发**。在数据库同级创建 `dusklink-updates/`（Compose 默认 `/data/dusklink-updates/`），将同一版本的安装包和 `dusklink-updates.json` 原样放入，最后替换清单即可生效。清单存在时只读取本地文件，签名错误或文件损坏时拒绝分发。此目录独立于数据库备份，不要放入签名私钥。
 - **在线分发**。没有本地清单时，服务端按请求从项目 GitHub Releases 最新正式版获取 `dusklink-updates.json`，在内存缓存 15 分钟。上游尚未发布清单时返回暂无更新。安装包按需下载到数据库同级的 `dusklink-components/`，校验通过后原子替换旧缓存。同一平台的并发请求共用一次下载。客户端不会直连 GitHub 或官网。
-- **协议**。沿用插件请求的操作字节 6。编号 10 获取签名清单，11 和 12 分别获取 Windows 通用版和固定地址版，13 和 14 分别获取 Apple 芯片和 Intel 版 DMG。返回长度 3 表示暂无更新，其他错误码同插件。服务器只接受预定义编号。清单上限为 64 KiB，每个安装包上限为 256 MiB。
+- **协议**。沿用插件请求的操作字节 6。编号 10 获取签名清单，11 和 12 分别获取 Windows 通用版和 Public Server（公益服）版，13 和 14 分别获取 Apple 芯片和 Intel 版 DMG。返回长度 3 表示暂无更新，其他错误码同插件。服务器只接受预定义编号。清单上限为 64 KiB，每个安装包上限为 256 MiB。
 
 制作更新包参见[发布签名说明](../../CONTRIBUTING.md#发布桌面更新)。只发布一个平台时，其他平台无法通过该清单升级。
 
@@ -116,7 +116,7 @@ docker load -i dusklink-server-linux-amd64.tar.gz
 docker run -d --name dusklink --init --restart unless-stopped \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -v dusklink-data:/data -p 127.0.0.1:47830:47830 -p 127.0.0.1:8787:8787 \
-  localhost/dusklink-server:1.0.7 --web 0.0.0.0:8787
+  localhost/dusklink-server:1.0.8 --web 0.0.0.0:8787
 ```
 
 Compose 停服备份示例（在仓库根目录执行）。

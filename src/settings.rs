@@ -101,8 +101,9 @@ pub fn save_updates(on: bool) -> io::Result<()> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CloseAction {
-    #[default]
+    #[cfg_attr(not(windows), default)]
     Ask,
+    #[cfg_attr(windows, default)]
     Tray,
     Exit,
 }
@@ -300,16 +301,21 @@ mod tests {
     }
 
     #[test]
-    fn close_action_defaults_to_asking_and_can_be_reset() {
+    fn close_action_uses_platform_default_and_preserves_explicit_choices() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("close.json");
-        assert_eq!(CloseAction::load_at(&path), CloseAction::Ask);
+        let default = if cfg!(windows) {
+            CloseAction::Tray
+        } else {
+            CloseAction::Ask
+        };
+        assert_eq!(CloseAction::load_at(&path), default);
         for action in [CloseAction::Tray, CloseAction::Exit, CloseAction::Ask] {
             save_at(&path, &serde_json::to_string(&action).unwrap()).unwrap();
             assert_eq!(CloseAction::load_at(&path), action);
         }
         save_at(&path, r#""unknown""#).unwrap();
-        assert_eq!(CloseAction::load_at(&path), CloseAction::Ask);
+        assert_eq!(CloseAction::load_at(&path), default);
     }
 
     #[test]

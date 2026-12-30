@@ -11,9 +11,8 @@ try {
     $out = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
     $stage = Join-Path $out "build"
     # The fixed client must only install updates from its own release asset.
-    $preset = "39.108.94.28"
-    $env:DUSKLINK_FIXED_SETUP = "Dusklink-Setup-x64-TLS-$preset.exe"
-    & .\build.ps1 -ServerAddress "tls://${preset}:47830" -Release -InstallerOnly -OutputDirectory $stage
+    $env:DUSKLINK_FIXED_SETUP = "Dusklink-Setup-x64-Public-Server.exe"
+    & .\build.ps1 -ServerAddress "tls://dusklink.lnatpunblhna.org:47830" -InstallerName "Dusklink Public Server" -Release -InstallerOnly -OutputDirectory $stage
     Move-Item -LiteralPath "$stage/Dusklink-Setup-x64.exe" -Destination "$out/$env:DUSKLINK_FIXED_SETUP"
 
     $env:DUSKLINK_FIXED_SETUP = $null

@@ -84,17 +84,27 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .active(|s| s.opacity(0.68))
 }
 fn solid(id: &'static str, label: impl Into<SharedString>, glyph: &str) -> Stateful<Div> {
-    control(id)
+    labeled_control(control(id), label, glyph)
         .bg(rgb(PRIMARY))
         .hover(|b| b.bg(rgb(PRIMARY_HOVER)))
         .active(|b| b.bg(rgb(PRIMARY_PRESSED)))
+}
+fn labeled_control(
+    button: Stateful<Div>,
+    label: impl Into<SharedString>,
+    glyph: &str,
+) -> Stateful<Div> {
+    button
         .px(px(16.))
         .h(px(42.))
         .child(icon(glyph, 18., ON_PRIMARY))
         .child(text(label, 14., ON_PRIMARY).font_weight(FontWeight::MEDIUM))
 }
-fn stop_button(button: Stateful<Div>) -> Stateful<Div> {
-    button
+fn stop_button(id: &'static str, label: &'static str, glyph: &str) -> Stateful<Div> {
+    labeled_control(stop_control(id), label, glyph)
+}
+fn stop_control(id: &'static str) -> Stateful<Div> {
+    control(id)
         .bg(rgb(STOP))
         .hover(|b| b.bg(rgb(0xc74a52)))
         .active(|b| b.bg(rgb(0xa53741)))

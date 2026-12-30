@@ -441,9 +441,12 @@ impl Desk {
                     )
                     .when(self.call.is_none(), |r| {
                         r.child(
-                            solid("listen", listen, if phase == 0 { "mic" } else { "square" })
-                                .when(phase != 0, stop_button)
-                                .on_click(cx.listener(|s, _, _, cx| s.listen(cx))),
+                            if phase == 0 {
+                                solid("listen", listen, "mic")
+                            } else {
+                                stop_button("listen", listen, "square")
+                            }
+                            .on_click(cx.listener(|s, _, _, cx| s.listen(cx))),
                         )
                     }),
             )

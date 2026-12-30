@@ -67,9 +67,9 @@ CI 按任务和架构缓存 Rust 依赖。macOS 测试和两个架构的打包�
 | `.\build.ps1 -Release` | 通用客户端、服务端和便携 ZIP，默认输出到 `dist` |
 | `.\build.ps1 -Release -Installer` | 在上述文件之外生成 Windows 安装包 |
 | `.\build.ps1 -Release -WebOnly -OutputDirectory dist-web` | 服务端和内置网页 |
-| `.\release-windows.ps1` | 通用与固定 TLS 安装包、两个 ZIP 和校验文件，默认输出到新目录 `dist-release` |
+| `.\release-windows.ps1` | 通用与公益服安装包、两个 ZIP 和校验文件，默认输出到新目录 `dist-release` |
 
-发布脚本用 `-InstallerOnly` 生成固定 TLS 安装包，再用 `-Installer -IncludeWebZip` 生成通用安装包和两个 ZIP。两个 ZIP 包含同一个 `dusklink-server.exe`，单独构建网页版时仍可用 `-WebOnly`。
+发布脚本用 `-InstallerOnly` 生成公益服安装包 `Dusklink-Setup-x64-Public-Server.exe`，仅连接 `tls://dusklink.lnatpunblhna.org:47830`，再用 `-Installer -IncludeWebZip` 生成通用安装包和两个 ZIP。两个 ZIP 包含同一个 `dusklink-server.exe`，单独构建网页版时仍可用 `-WebOnly`。
 
 `build.ps1 -ServerAddress "tls://chat.example.com:47830"` 预填可编辑的服务器地址，本机已保存的地址优先。要构建固定地址版，请参考 `release-windows.ps1` 中的 `DUSKLINK_FIXED_SETUP` 和 `-ServerAddress`。构建客户端无需下载 FFmpeg。
 

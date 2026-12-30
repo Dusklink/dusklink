@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::{
     net::TcpStream,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Default)]
@@ -148,7 +148,10 @@ impl Client {
         Ok(stream)
     }
 
-    pub(crate) fn request(&self, mut req: Value) -> io::Result<Value> {
+    pub(crate) fn request(&self, req: Value) -> io::Result<Value> {
+        self.timed_request(req).map(|(reply, _)| reply)
+    }
+    fn timed_request(&self, mut req: Value) -> io::Result<(Value, Duration)> {
         req["token"] = json!(self.token);
         let bytes = serde_json::to_vec(&req)?;
         if bytes.len() > MAX {
@@ -180,7 +183,7 @@ impl Client {
         }
         result
     }
-    fn transmit(&self, bytes: &[u8], timeout: Duration) -> io::Result<Value> {
+    fn transmit(&self, bytes: &[u8], timeout: Duration) -> io::Result<(Value, Duration)> {
         if self.secure() {
             let stream = self.tls(3)?;
             stream.sock.set_read_timeout(Some(timeout))?;
@@ -191,19 +194,23 @@ impl Client {
             Self::exchange(stream, bytes)
         }
     }
-    fn exchange(mut stream: impl Read + Write, bytes: &[u8]) -> io::Result<Value> {
+    fn exchange(mut stream: impl Read + Write, bytes: &[u8]) -> io::Result<(Value, Duration)> {
+        // Time a single request through the response header, excluding connection
+        // setup, TLS negotiation, bulk downloads and JSON parsing.
+        let started = Instant::now();
         stream.write_all(&(bytes.len() as u32).to_be_bytes())?;
         stream.write_all(bytes)?;
         stream.flush()?;
         let mut header = [0; 4];
         stream.read_exact(&mut header)?;
+        let latency = started.elapsed();
         let size = u32::from_be_bytes(header) as usize;
         if size == 0 || size > MAX {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let mut data = vec![0; size];
         stream.read_exact(&mut data)?;
-        Ok(serde_json::from_slice(&data)?)
+        Ok((serde_json::from_slice(&data)?, latency))
     }
     pub(crate) fn connection_error(&self, e: &io::Error) -> String {
         match e.kind() {
@@ -216,11 +223,16 @@ impl Client {
         }
     }
     pub fn rpc(&self, req: Value) -> Result<Value, String> {
-        let reply = self.request(req).map_err(|e| self.connection_error(&e))?;
+        self.timed_rpc(req).map(|(reply, _)| reply)
+    }
+    pub(crate) fn timed_rpc(&self, req: Value) -> Result<(Value, Duration), String> {
+        let (reply, latency) = self
+            .timed_request(req)
+            .map_err(|e| self.connection_error(&e))?;
         if let Some(err) = reply["error"].as_str() {
             return Err(err.to_string());
         }
-        Ok(reply)
+        Ok((reply, latency))
     }
 }
 
@@ -281,4 +293,19 @@ pub(crate) fn local_server(mut server: dusklink_server::Server, tls: bool) -> Cl
     }
     thread::spawn(move || server.accept(listener.accept().unwrap().0));
     client
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timed_rpc_returns_a_sample_on_plain_and_tls_connections() {
+        for tls in [false, true] {
+            let client = local_server(dusklink_server::Server::default(), tls);
+            let (reply, latency) = client.timed_rpc(json!({"op":"hello"})).unwrap();
+            assert!(reply["version"].is_string());
+            assert!(!latency.is_zero());
+        }
+    }
 }

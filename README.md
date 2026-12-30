@@ -6,7 +6,7 @@
 
 **Dusklink 是一款可自行部署的开源社区聊天应用。** 通过 Windows、macOS 桌面客户端或浏览器，你可以和朋友按频道聊天、组队语音和共享屏幕。
 
-[官网与固定版下载](https://dusklink.github.io/dusklink/) · [全部下载](#下载) · [快速开始](#快速开始) · [使用指南](docs/guide.md) · [部署文档](server/docs/backend.md#运行与部署) · [反馈问题](https://github.com/Dusklink/dusklink/issues)
+[官网与公益服客户端下载](https://dusklink.github.io/dusklink/) · [全部下载](#下载) · [快速开始](#快速开始) · [使用指南](docs/guide.md) · [部署文档](server/docs/backend.md#运行与部署) · [反馈问题](https://github.com/Dusklink/dusklink/issues)
 
 <img src="docs/images/web-chat.png" width="720" alt="Dusklink 网页版，左侧为社区与频道，中间为带讨论串和附件的聊天记录，右侧为在线成员">
 
@@ -25,7 +25,7 @@
 | --- | --- |
 | [Windows x64 通用安装包][setup] | 可自选安装目录和服务器地址 |
 | macOS 预览版 · [Apple Silicon][mac-arm] / [Intel][mac-intel] | macOS 14 及以上，使用临时签名，未经 Apple 公证，系统可能阻止打开 |
-| [Windows x64 固定地址安装包][fixed] | 仅连接 `tls://39.108.94.28:47830` |
+| [公益服][public-server] | 点击打开网页版，桌面端连接 `tls://dusklink.lnatpunblhna.org:47830` |
 | [Windows x64 便携包][portable] | 免安装，含客户端、服务端和网页版 |
 | [Windows x64 网页服务端][web] | 在 Windows 上托管网页版，无需桌面客户端 |
 | [Linux amd64 容器镜像][linux] | 使用 Docker 离线部署，详见[导入说明](server/docs/backend.md#容器部署) |
@@ -70,7 +70,7 @@ docker compose up -d --build
 [setup]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Setup-x64.exe
 [mac-arm]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-macOS-arm64.dmg
 [mac-intel]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-macOS-x64.dmg
-[fixed]: https://dusklink.github.io/dusklink/#download
+[public-server]: https://dusklink.lnatpunblhna.org/
 [portable]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Windows-x64.zip
 [web]: https://github.com/Dusklink/dusklink/releases/latest/download/Dusklink-Windows-x64-Web.zip
 [linux]: https://github.com/Dusklink/dusklink/releases/latest/download/dusklink-server-linux-amd64.tar.gz

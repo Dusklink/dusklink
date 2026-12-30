@@ -190,6 +190,15 @@ impl Desk {
         {
             self.preferences(self.section.adjacent(key.key == "down"), win, cx);
         } else if !m.control && !m.shift && key.key == "escape" && !self.busy {
+            if self.modal == Some(Dialog::Sharing)
+                && win
+                    .context_stack()
+                    .iter()
+                    .any(|context| context.contains("PopupMenu"))
+            {
+                // Let the focused dropdown consume Escape before the dialog does.
+                return;
+            }
             if matches!(self.modal, Some(Dialog::Device(_))) {
                 self.modal = Some(Dialog::Sound);
                 self.error.clear();

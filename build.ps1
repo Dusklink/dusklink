@@ -3,6 +3,7 @@ param(
     [string] $ServerAddress = $env:DUSKLINK_SERVER_ADDR,
     [switch] $Release,
     [switch] $Installer,
+    [string] $InstallerName = "Dusklink",
     [switch] $WithoutFFmpeg,
     [switch] $WebOnly,
     [string] $OutputDirectory = "dist",
@@ -95,7 +96,7 @@ try {
     if ($Installer -or $InstallerOnly) {
         $compiler = (Get-Command makensis.exe -ErrorAction Stop).Source
         $version = ((Get-Content Cargo.toml | Select-String '^version = "([0-9.]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value)
-        $defines = @("/DSOURCE=$destination", "/DVERSION=$version")
+        $defines = @("/DSOURCE=$destination", "/DVERSION=$version", "/DPRODUCT_NAME=$InstallerName")
         if ($WithoutFFmpeg) { $defines += "/DLITE" }
         & $compiler /V2 /INPUTCHARSET UTF8 @defines "$PSScriptRoot/installer/windows.nsi"
         if ($LASTEXITCODE -ne 0) { throw "NSIS packaging failed." }

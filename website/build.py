@@ -16,8 +16,16 @@ def build(packages: Path, output: Path, tag: str):
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("Expected a stable release tag")
     # The last public release before the rename still has its original filenames.
-    prefix = "4dm" if tag == "v1.0.6" else "Dusklink"
-    setup = f"{prefix}-Setup-x64-TLS-39.108.94.28.exe"
+    if tag == "v1.0.6":
+        prefix = "4dm"
+        setup = "4dm-Setup-x64-TLS-39.108.94.28.exe"
+        address = "tls://39.108.94.28:47830"
+        edition = "固定地址版"
+    else:
+        prefix = "Dusklink"
+        setup = "Dusklink-Setup-x64-Public-Server.exe"
+        address = "tls://dusklink.lnatpunblhna.org:47830"
+        edition = "Public Server"
     installer = packages / setup
     size = installer.stat().st_size
     if not 0 < size <= 256 * 1024 * 1024:
@@ -51,6 +59,8 @@ def build(packages: Path, output: Path, tag: str):
         "download": relative,
         "digest": digest,
         "setup": setup,
+        "address": address,
+        "edition": edition,
         "windows": release_link("-Setup-x64.exe"),
         "silicon": release_link("-macOS-arm64.dmg"),
         "intel": release_link("-macOS-x64.dmg"),

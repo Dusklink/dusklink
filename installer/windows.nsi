@@ -2,17 +2,17 @@ Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor zlib
-Name "Dusklink"
+Name "${PRODUCT_NAME}"
 !ifdef LITE
 OutFile "${SOURCE}\Dusklink-Setup-x64-Lite.exe"
 !else
 OutFile "${SOURCE}\Dusklink-Setup-x64.exe"
 !endif
 InstallDir "$LOCALAPPDATA\Programs\Dusklink"
-BrandingText "Dusklink  ${VERSION}"
+BrandingText "${PRODUCT_NAME}  ${VERSION}"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Dusklink"
-VIAddVersionKey "FileDescription" "Dusklink Windows x64"
+VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey "FileDescription" "${PRODUCT_NAME} Windows x64"
 VIAddVersionKey "LegalCopyright" "Dusklink contributors"
 VIAddVersionKey "FileVersion" "${VERSION}"
 !include "MUI2.nsh"
@@ -90,7 +90,7 @@ Section
   ClearErrors
   CreateShortcut "$SMPROGRAMS\Dusklink.lnk" "$INSTDIR\dusklink.exe"
   CreateShortcut "$DESKTOP\Dusklink.lnk" "$INSTDIR\dusklink.exe"
-  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Dusklink"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "${PRODUCT_NAME}"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\dusklink.exe"

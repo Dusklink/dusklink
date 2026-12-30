@@ -10,7 +10,7 @@
 
 构建脚本会从 `assets/` 复制品牌标志，从 `server/src/web/` 复制山景、Inter 可变字体及其[许可证](../server/src/web/LICENSE-Inter.txt)。部署时请保留这些文件。网页字体由本站提供。
 
-Windows 固定地址版随站点分发。其他客户端从对应版本的 GitHub Release 下载。若校验清单里没有某个可选客户端，链接会打开该版本的发布页。
+Windows Public Server（公益服）安装包随站点分发。其他客户端从对应版本的 GitHub Release 下载。若校验清单里没有某个可选客户端，链接会打开该版本的发布页。
 
 ## 重新构建
 
@@ -20,7 +20,7 @@ Windows 固定地址版随站点分发。其他客户端从对应版本的 GitHu
 tag=$(gh release view --json tagName --jq .tagName)
 packages="dist-packages/$tag"
 gh release download "$tag" --dir "$packages" \
-  -p '*-Setup-x64-TLS-39.108.94.28.exe' -p SHA256SUMS.txt
+  -p 'Dusklink-Setup-x64-Public-Server.exe' -p '4dm-Setup-x64-TLS-*.exe' -p SHA256SUMS.txt
 python3 website/build.py "$packages" dist-site --tag "$tag"
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist-site
 ```

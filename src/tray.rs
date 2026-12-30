@@ -1,5 +1,5 @@
-//! The main HWND owns the notification icon only while it is hidden.
-use gpui_kit::Window;
+//! Keep one notification icon for the lifetime of the main window.
+use gpui_kit::{App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::{
     Win32::{
@@ -23,14 +23,34 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-pub fn hide(window: &Window) -> bool {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return false;
-    };
+fn window_handle(window: &Window) -> Option<HWND> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return false;
+        return None;
     };
-    let hwnd = handle.hwnd.get() as HWND;
+    Some(handle.hwnd.get() as HWND)
+}
+
+pub fn install(window: &Window, cx: &App) {
+    let Some(hwnd) = window_handle(window) else {
+        return;
+    };
+    // GPUI can quit without first destroying its native window.
+    cx.on_app_quit(move |_| {
+        remove(hwnd);
+        std::future::ready(())
+    })
+    .detach();
+    ensure_icon(hwnd);
+}
+
+pub fn hide(window: &Window) -> bool {
+    // Recheck before hiding, in case Explorer is restarting.
+    window_handle(window)
+        .is_some_and(|hwnd| ensure_icon(hwnd) && unsafe { ShowWindowAsync(hwnd, SW_HIDE) != 0 })
+}
+
+fn ensure_icon(hwnd: HWND) -> bool {
     let mut data = icon_data(hwnd);
     // GPUI owns the shared icon loaded from the executable at startup.
     data.hIcon = unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) as HICON };
@@ -53,23 +73,15 @@ pub fn hide(window: &Window) -> bool {
         if created == 0 || SetWindowSubclass(hwnd, Some(tray_proc), 1, created as usize) == 0 {
             return false;
         }
-        if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
-            RemoveWindowSubclass(hwnd, Some(tray_proc), 1);
-            return false;
-        }
-        // Do not re-enter the GPUI close callback or hide without a way back.
-        if ShowWindowAsync(hwnd, SW_HIDE) == 0 {
-            remove(hwnd);
-            return false;
-        }
+        Shell_NotifyIconW(NIM_MODIFY, &data) != 0 || Shell_NotifyIconW(NIM_ADD, &data) != 0
     }
-    true
 }
 
 fn remove(hwnd: HWND) {
     unsafe {
-        RemoveWindowSubclass(hwnd, Some(tray_proc), 1);
-        Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+        if RemoveWindowSubclass(hwnd, Some(tray_proc), 1) != 0 {
+            Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
+        }
     }
 }
 
@@ -110,9 +122,7 @@ unsafe extern "system" fn tray_proc(
     taskbar_created: usize,
 ) -> LRESULT {
     unsafe {
-        if msg == WM_CLOSE {
-            // The subclass is installed only while the window is going to
-            // the tray or already there. Ignore duplicate close requests.
+        if msg == WM_CLOSE && IsWindowVisible(hwnd) == 0 {
             return 0;
         }
         if msg == WM_NCDESTROY {
@@ -125,14 +135,16 @@ unsafe extern "system" fn tray_proc(
                 _ => 0,
             }
         } else if msg == taskbar_created as u32 {
-            // Explorer discarded its notification icons. Make the app reachable.
+            // Restore the icon in place. Only expose a hidden window if that fails.
+            if ensure_icon(hwnd) || IsWindowVisible(hwnd) != 0 {
+                return 0;
+            }
             RESTORE
         } else {
             return DefSubclassProc(hwnd, msg, wp, lp);
         };
         match command {
             RESTORE => {
-                remove(hwnd);
                 ShowWindow(
                     hwnd,
                     if IsIconic(hwnd) != 0 {

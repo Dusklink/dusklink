@@ -40,6 +40,8 @@ impl CloseSettings {
 }
 
 pub(crate) fn install(win: &Window, cx: &mut App) -> Entity<CloseSettings> {
+    #[cfg(windows)]
+    tray::install(win, cx);
     let settings = cx.new(|_| CloseSettings {
         action: CloseAction::load(),
         failed: false,

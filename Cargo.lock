@@ -1805,6 +1805,102 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "dusklink"
+version = "1.0.8"
+dependencies = [
+ "base64 0.22.1",
+ "dusklink-audio",
+ "dusklink-extensions",
+ "dusklink-rtc",
+ "dusklink-screen",
+ "dusklink-server",
+ "embed-resource",
+ "global-hotkey",
+ "gpui-kit",
+ "image",
+ "jiff 0.2.46",
+ "objc2-core-graphics",
+ "raw-window-handle",
+ "rcgen",
+ "rust-embed",
+ "rustls",
+ "security-framework",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dusklink-audio"
+version = "0.7.0"
+dependencies = [
+ "cpal",
+ "dfn3_rs",
+ "nnnoiseless",
+ "opus1",
+ "serde",
+ "sonora",
+]
+
+[[package]]
+name = "dusklink-extensions"
+version = "0.7.0"
+dependencies = [
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dusklink-rtc"
+version = "0.7.0"
+dependencies = [
+ "mio",
+ "serde_json",
+ "str0m",
+]
+
+[[package]]
+name = "dusklink-screen"
+version = "0.7.0"
+dependencies = [
+ "image",
+ "screencapturekit",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "dusklink-server"
+version = "1.0.8"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "semver",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "turn",
+ "uuid",
+ "webrtc-util",
+]
+
+[[package]]
 name = "dwrote"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2294,102 +2390,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
-]
-
-[[package]]
-name = "dusklink"
-version = "1.0.7"
-dependencies = [
- "base64 0.22.1",
- "embed-resource",
- "dusklink-audio",
- "dusklink-extensions",
- "dusklink-rtc",
- "dusklink-screen",
- "dusklink-server",
- "global-hotkey",
- "gpui-kit",
- "image",
- "jiff 0.2.46",
- "objc2-core-graphics",
- "raw-window-handle",
- "rcgen",
- "rust-embed",
- "rustls",
- "security-framework",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "uuid",
- "webpki-roots",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dusklink-audio"
-version = "0.7.0"
-dependencies = [
- "cpal",
- "dfn3_rs",
- "nnnoiseless",
- "opus1",
- "serde",
- "sonora",
-]
-
-[[package]]
-name = "dusklink-extensions"
-version = "0.7.0"
-dependencies = [
- "rand 0.9.5",
- "serde",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dusklink-rtc"
-version = "0.7.0"
-dependencies = [
- "mio",
- "serde_json",
- "str0m",
-]
-
-[[package]]
-name = "dusklink-screen"
-version = "0.7.0"
-dependencies = [
- "image",
- "screencapturekit",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dusklink-server"
-version = "1.0.7"
-dependencies = [
- "argon2",
- "async-trait",
- "base64 0.22.1",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest",
- "ring",
- "rusqlite",
- "rustls",
- "semver",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "turn",
- "uuid",
- "webrtc-util",
 ]
 
 [[package]]

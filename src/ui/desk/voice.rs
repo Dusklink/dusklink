@@ -1,17 +1,118 @@
 use super::*;
 use crate::keys::Action;
-use gpui_kit::component::slider::Slider;
+use gpui_kit::component::{
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+    slider::Slider,
+};
 
-const PRESETS: [(&str, u32, u32); 8] = [
-    ("720p · 30", 720, 30),
-    ("1080p · 60", 1080, 60),
-    ("4K · 30", 2160, 30),
-    ("1080p · 30", 1080, 30),
-    ("720p · 60", 720, 60),
-    ("720p · 120", 720, 120),
-    ("1080p · 120", 1080, 120),
-    ("4K · 60", 2160, 60),
+// Indices are persisted in audio.json. Keep the order independent of the menus.
+const PRESETS: [(u32, u32); 8] = [
+    (720, 30),
+    (1080, 60),
+    (2160, 30),
+    (1080, 30),
+    (720, 60),
+    (720, 120),
+    (1080, 120),
+    (2160, 60),
 ];
+
+fn resolution_options(fps: u32) -> Vec<(usize, String)> {
+    [(720, "720p"), (1080, "1080p"), (2160, "4K")]
+        .into_iter()
+        .filter_map(|(height, label)| {
+            // Preserve the frame rate when possible, otherwise use the nearest lower one.
+            PRESETS
+                .iter()
+                .enumerate()
+                .filter(|(_, (h, f))| *h == height && *f <= fps)
+                .max_by_key(|(_, (_, f))| *f)
+                .map(|(i, _)| (i, label.to_owned()))
+        })
+        .collect()
+}
+
+fn frame_rate_options(height: u32) -> Vec<(usize, String)> {
+    [30, 60, 120]
+        .into_iter()
+        .filter_map(|fps| {
+            PRESETS
+                .iter()
+                .position(|&p| p == (height, fps))
+                .map(|i| (i, format!("{fps} FPS")))
+        })
+        .collect()
+}
+
+fn bitrate_options(height: u32, fps: u32) -> Vec<(usize, String)> {
+    ["省流", "标准", "高清"]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(tier, name)| {
+            let kbps = dusklink_screen::target_kbps(height, fps, tier)?;
+            Some((tier, format!("{name} · {} Mbps", kbps as f32 / 1000.)))
+        })
+        .collect()
+}
+
+fn share_dropdown(
+    title: &'static str,
+    width: f32,
+    options: Vec<(usize, String)>,
+    selected: usize,
+    set: fn(&mut settings::Sound, usize),
+    cx: &mut Context<Desk>,
+) -> Div {
+    let value = options
+        .iter()
+        .find(|(i, _)| *i == selected)
+        .map(|(_, label)| label.as_str())
+        .unwrap_or("请选择");
+    let desk = cx.weak_entity();
+    let trigger = Button::new(title)
+        .w(px(width))
+        .h(px(38.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .accessibility_label(format!("{title} {value}"))
+        .label(value.to_owned())
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            menu = menu.min_w(px(width)).accessibility_label(title);
+            for (i, label) in &options {
+                let i = *i;
+                let desk = desk.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(label.clone())
+                        .checked(i == selected)
+                        .on_click(move |_, _, cx| {
+                            if i != selected {
+                                let _ = desk.update(cx, |s, cx| {
+                                    set(&mut s.audio.prefs, i);
+                                    s.persist_audio();
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                );
+            }
+            menu
+        });
+    col()
+        .w(px(width))
+        .gap(px(6.))
+        .child(text(title, 13., LIGHT))
+        .child(trigger)
+}
+
+fn share_button(sharing: bool) -> Stateful<Div> {
+    if sharing {
+        stop_button("share", "停止共享", "screen-share-off")
+    } else {
+        solid("share", "共享屏幕", "screen-share")
+    }
+}
 
 impl Desk {
     pub(super) fn voice_rules_editor(&self, disabled: i64, cx: &mut Context<Self>) -> Div {
@@ -174,45 +275,6 @@ impl Desk {
     }
     pub(super) fn share_options(&self, cx: &mut Context<Self>) -> Div {
         let changing = self.call.as_ref().is_some_and(|c| c.live.sharing);
-        let mut quality = row().flex_wrap().gap(px(8.));
-        for i in [0, 4, 5, 2, 3, 1, 6, 7] {
-            let label = PRESETS[i].0;
-            let chosen = self.audio.prefs.quality == i;
-            quality = quality.child(
-                button(("preset", i))
-                    .w(px(121.))
-                    .h(px(34.))
-                    .bg(rgb(if chosen { SELECTED } else { BUTTON }))
-                    .child(bold(label, 13., if chosen { MINT } else { LIGHT }))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.audio.prefs.quality = i;
-                        s.persist_audio();
-                        cx.notify();
-                    })),
-            );
-        }
-        let (_, h, f) = PRESETS[self.audio.prefs.quality];
-        let mut rates = row().gap(px(8.));
-        for (i, label) in ["省流", "标准", "高清"].into_iter().enumerate() {
-            let selected = self.audio.prefs.bitrate == i;
-            let rate = dusklink_screen::target_kbps(h, f, i).unwrap() as f32 / 1000.;
-            rates = rates.child(
-                button(("bitrate", i))
-                    .flex_1()
-                    .h(px(37.))
-                    .bg(rgb(if selected { SELECTED } else { BUTTON }))
-                    .child(text(
-                        format!("{label} {rate} Mbps"),
-                        13.,
-                        if selected { MINT } else { LIGHT },
-                    ))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.audio.prefs.bitrate = i;
-                        s.persist_audio();
-                        cx.notify();
-                    })),
-            );
-        }
         let system_allowed = self
             .call
             .as_ref()
@@ -225,9 +287,37 @@ impl Desk {
                 r.child(self.picker.view(|s| &mut s.picker, cx))
             })
             .when(cfg!(windows), |r| {
-                r.child(quality)
-                    .child(text("H.264 目标码率  ·  每位观看者", 13., LIGHT))
-                    .child(rates)
+                let prefs = &self.audio.prefs;
+                let (height, fps) = PRESETS[prefs.quality];
+                let set_quality = |p: &mut settings::Sound, i| p.quality = i;
+                r.child(
+                    row()
+                        .gap(px(12.))
+                        .child(share_dropdown(
+                            "分辨率",
+                            138.,
+                            resolution_options(fps),
+                            prefs.quality,
+                            set_quality,
+                            cx,
+                        ))
+                        .child(share_dropdown(
+                            "帧率",
+                            138.,
+                            frame_rate_options(height),
+                            prefs.quality,
+                            set_quality,
+                            cx,
+                        ))
+                        .child(share_dropdown(
+                            "目标码率 · 每位观看者",
+                            212.,
+                            bitrate_options(height, fps),
+                            prefs.bitrate,
+                            |p, i| p.bitrate = i,
+                            cx,
+                        )),
+                )
             })
             .child(text(
                 if cfg!(target_os = "macos") {
@@ -284,7 +374,7 @@ impl Desk {
                 .when(!enabled, |b| b.opacity(0.45).cursor_default())
                 .when(enabled, |b| {
                     b.on_click(cx.listener(move |s, _, _, cx| {
-                        let (_, height, fps) = PRESETS[if cfg!(windows) {
+                        let (height, fps) = PRESETS[if cfg!(windows) {
                             s.audio.prefs.quality
                         } else {
                             0
@@ -716,70 +806,56 @@ impl Desk {
             .flex_shrink_0()
             .gap(px(10.));
         if live.ready {
-            actions = actions
-                .child(self.volume_button(c, true, w, cx))
-                .child(self.volume_button(c, false, w, cx))
-                .when(!live.allows(voice_rules::SCREEN), |r| {
-                    r.child(
-                        tool("share-disabled", "screen-share-off", "此频道已禁用屏幕共享")
-                            .size(px(45.))
-                            .bg(rgb(BUTTON))
-                            .cursor_default()
-                            .opacity(0.6),
-                    )
-                })
-                .when(live.allows(voice_rules::SCREEN), |r| {
-                    r.child(
-                        solid(
-                            "share",
-                            if share {
-                                "停止共享"
-                            } else {
-                                "共享屏幕"
-                            },
-                            if share {
-                                "screen-share-off"
-                            } else {
-                                "screen-share"
-                            },
+            actions =
+                actions
+                    .child(self.volume_button(c, true, w, cx))
+                    .child(self.volume_button(c, false, w, cx))
+                    .when(!live.allows(voice_rules::SCREEN), |r| {
+                        r.child(
+                            tool("share-disabled", "screen-share-off", "此频道已禁用屏幕共享")
+                                .size(px(45.))
+                                .bg(rgb(BUTTON))
+                                .cursor_default()
+                                .opacity(0.6),
                         )
-                        .h(px(45.))
-                        .rounded(px(10.))
-                        .when(share, stop_button)
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            if share {
-                                s.command(Command::Stop);
-                            } else if s.call.as_ref().is_some_and(|c| c.live.source.is_some()) {
-                                s.notify("已有成员正在共享屏幕");
-                                cx.notify();
-                            } else {
-                                s.system_audio = false;
-                                s.open(Dialog::Sharing, w, cx);
-                            }
-                        })),
-                    )
-                })
-                .when(share && cfg!(windows), |r| {
-                    r.child(
-                        tool("live-quality", "screen-share", "调整共享画质")
-                            .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Sharing, w, cx))),
-                    )
-                })
-                .when(c.expanded || !self.show_chat || width >= 1210., |r| {
-                    r.child(self.studio_button("live-studio", cx))
-                })
-                .child(
-                    tool("sound-settings", "settings", "音频设置")
-                        .size(px(45.))
-                        .rounded(px(10.))
-                        .bg(rgb(BUTTON))
-                        .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Sound, w, cx))),
-                );
+                    })
+                    .when(live.allows(voice_rules::SCREEN), |r| {
+                        r.child(share_button(share).h(px(45.)).rounded(px(10.)).on_click(
+                            cx.listener(move |s, _, w, cx| {
+                                if share {
+                                    s.command(Command::Stop);
+                                } else if s.call.as_ref().is_some_and(|c| c.live.source.is_some()) {
+                                    s.notify("已有成员正在共享屏幕");
+                                    cx.notify();
+                                } else {
+                                    s.system_audio = false;
+                                    s.open(Dialog::Sharing, w, cx);
+                                }
+                            }),
+                        ))
+                    })
+                    .when(share && cfg!(windows), |r| {
+                        r.child(
+                            tool("live-quality", "screen-share", "调整共享画质").on_click(
+                                cx.listener(|s, _, w, cx| s.open(Dialog::Sharing, w, cx)),
+                            ),
+                        )
+                    })
+                    .when(c.expanded || !self.show_chat || width >= 1210., |r| {
+                        r.child(self.studio_button("live-studio", cx))
+                    })
+                    .child(
+                        tool("sound-settings", "settings", "音频设置")
+                            .size(px(45.))
+                            .rounded(px(10.))
+                            .bg(rgb(BUTTON))
+                            .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Sound, w, cx))),
+                    );
         }
         area.child(stage)
             .child(
                 actions.child(
-                    stop_button(control("leave-call"))
+                    stop_control("leave-call")
                         .px(px(17.))
                         .h(px(45.))
                         .rounded(px(10.))
@@ -791,5 +867,34 @@ impl Desk {
             .when(live.system, |r| {
                 r.child(text("系统声音正在共享", 13., RED).self_center().mb(px(9.)))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PRESETS, bitrate_options, frame_rate_options, resolution_options};
+
+    #[test]
+    fn sharing_menus_preserve_saved_presets_and_limit_4k_to_60_fps() {
+        for (i, &(height, fps)) in PRESETS.iter().enumerate() {
+            let resolutions = resolution_options(fps);
+            assert_eq!(resolutions.len(), 3);
+            assert!(resolutions.iter().any(|&(index, _)| index == i));
+            let rates = frame_rate_options(height);
+            assert_eq!(rates.len(), if height == 2160 { 2 } else { 3 });
+            assert!(rates.iter().any(|&(index, _)| index == i));
+            assert_eq!(bitrate_options(height, fps).len(), 3);
+        }
+        assert_eq!(PRESETS[resolution_options(120)[2].0], (2160, 60));
+        assert_eq!(bitrate_options(720, 30)[0].1, "省流 · 1.5 Mbps");
+        assert_eq!(bitrate_options(2160, 60)[2].1, "高清 · 30 Mbps");
+    }
+
+    #[test]
+    fn share_button_builds_before_during_and_after_capture() {
+        // GPUI asserts if a control registers a second hover or active style.
+        for sharing in [false, true, false] {
+            let _ = super::share_button(sharing);
+        }
     }
 }

@@ -91,6 +91,7 @@ enum Dialog {
 }
 #[derive(Default)]
 struct Data {
+    latency: Option<Duration>,
     portraits: profiles::Portraits,
     servers: Vec<V>,
     channels: Vec<V>,
@@ -118,7 +119,8 @@ impl Data {
             // A concurrently deleted message must not prevent a roster refresh.
             let _ = c.rpc(req);
         }
-        let servers = list(c.rpc(json!({"op":"servers"}))?);
+        let (reply, latency) = c.timed_rpc(json!({"op":"servers"}))?;
+        let servers = list(reply);
         let mut contacts = c.rpc(json!({"op":"friends"}))?;
         let friends = take_list(&mut contacts, "items");
         let (mut channels, mut members) = (vec![], vec![]);
@@ -156,6 +158,7 @@ impl Data {
                 .chain(std::iter::once(&contacts["me"])),
         )?;
         Ok(Self {
+            latency: Some(latency),
             portraits,
             servers,
             channels,
@@ -1122,6 +1125,17 @@ fn tool(tag: impl Into<ElementId>, glyph: &str, hint: &'static str) -> Stateful<
         .child(icon(glyph, 17., LIGHT))
         .tooltip(move |w, c| component::tooltip::Tooltip::new(hint).build(w, c))
 }
+fn latency_label(online: bool, latency: Option<Duration>) -> String {
+    if !online {
+        return "正在重试…".into();
+    }
+    match latency.map(|d| d.as_millis()) {
+        None => "测量中…".into(),
+        Some(0) => "延迟 <1 ms".into(),
+        Some(ms) => format!("延迟 {ms} ms"),
+    }
+}
+
 fn label_role(role: &str) -> &'static str {
     match role {
         "admin" => "管理员",
@@ -1579,11 +1593,16 @@ impl Desk {
         if let Some(call) = &self.call {
             side = side.child(self.call_strip(call, cx));
         }
+        let connection = if self.client.secure() {
+            "服务器请求往返延迟 · TLS 1.3"
+        } else {
+            "服务器请求往返延迟 · 明文连接"
+        };
         side.child(
             row()
                 .h(px(74.))
-                .px(px(15.))
-                .gap(px(11.))
+                .px(px(13.))
+                .gap(px(8.))
                 .child(self.avatar(
                     id(&self.user),
                     self.user["name"].as_str().unwrap_or_default(),
@@ -1594,19 +1613,18 @@ impl Desk {
                         .flex_1()
                         .min_w_0()
                         .child(bold(st(&self.user, "name"), 14., WHITE).truncate())
-                        .child(text(
-                            if self.online {
-                                if self.client.secure() {
-                                    "TLS 已连接"
-                                } else {
-                                    "明文连接"
-                                }
-                            } else {
-                                "正在重试…"
-                            },
-                            12.,
-                            if self.online { MINT } else { RED },
-                        )),
+                        .child(
+                            text(
+                                latency_label(self.online, self.data.latency),
+                                12.,
+                                if self.online { MINT } else { RED },
+                            )
+                            .whitespace_nowrap()
+                            .id("server-latency")
+                            .tooltip(move |w, cx| {
+                                component::tooltip::Tooltip::new(connection).build(w, cx)
+                            }),
+                        ),
                 )
                 .child(
                     tool("quick-sound", "headphones", "语音与音频")
@@ -2891,5 +2909,22 @@ impl Render for Desk {
             );
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, latency_label};
+
+    #[test]
+    fn latency_label_distinguishes_pending_local_and_disconnected() {
+        assert_eq!(latency_label(true, None), "测量中…");
+        assert_eq!(
+            latency_label(true, Some(Duration::from_micros(800))),
+            "延迟 <1 ms"
+        );
+        let sample = Some(Duration::from_millis(42));
+        assert_eq!(latency_label(true, sample), "延迟 42 ms");
+        assert_eq!(latency_label(false, sample), "正在重试…");
     }
 }

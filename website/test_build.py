@@ -15,7 +15,8 @@ class WebsiteBuildTests(unittest.TestCase):
         self.output = self.packages / "site"
 
     def release(self, prefix):
-        name = f"{prefix}-Setup-x64-TLS-39.108.94.28.exe"
+        name = ("4dm-Setup-x64-TLS-39.108.94.28.exe" if prefix == "4dm"
+                else "Dusklink-Setup-x64-Public-Server.exe")
         (self.packages / name).write_bytes(b"example installer")
         digest = hashlib.sha256(b"example installer").hexdigest()
         (self.packages / "SHA256SUMS.txt").write_text(
@@ -32,6 +33,13 @@ class WebsiteBuildTests(unittest.TestCase):
                 download = f"downloads/{tag}/{name}"
                 self.assertEqual((self.output / download).read_bytes(), b"example installer")
                 self.assertIn(f'href="{download}" download', html)
+                if prefix == "Dusklink":
+                    self.assertIn("Public Server", html)
+                    self.assertIn("tls://dusklink.lnatpunblhna.org:47830", html)
+                    self.assertNotIn("39.108.94.28", html)
+                else:
+                    self.assertIn("tls://39.108.94.28:47830", html)
+                    self.assertNotIn("Public Server", html)
                 self.assertIn(f"releases/download/{tag}/{prefix}-Setup-x64.exe", html)
                 self.assertIn(f'releases/tag/{tag}">Apple Silicon', html)
                 self.assertNotIn("{{", html)

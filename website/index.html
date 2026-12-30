@@ -197,8 +197,8 @@ docker compose up -d --build</code></pre>
       </div>
       <div class="downloads">
         <div><h3><svg aria-hidden="true"><use href="#win"/></svg>Windows <small>x64</small></h3>
-          <p>固定地址版仅连接 <code>tls://39.108.94.28:47830</code>。其他服务器请使用通用版。</p>
-          <div class="buttons"><a class="button primary" href="{{download}}" download><svg aria-hidden="true"><use href="#download-icon"/></svg>固定地址版 · {{size}}</a><a class="button" href="{{windows}}">通用版<svg aria-hidden="true"><use href="#external"/></svg></a></div>
+          <p>{{edition}} 仅连接 <code>{{address}}</code>。其他服务器请使用通用版。</p>
+          <div class="buttons"><a class="button primary" href="{{download}}" download><svg aria-hidden="true"><use href="#download-icon"/></svg>{{edition}} · {{size}}</a><a class="button" href="{{windows}}">通用版<svg aria-hidden="true"><use href="#external"/></svg></a></div>
           <a class="meta" href="#verify">校验安装包</a>
         </div>
         <div><h3><svg aria-hidden="true"><use href="#apple"/></svg>macOS <small>14 及以上 · 预览版</small></h3>
@@ -215,8 +215,8 @@ docker compose up -d --build</code></pre>
       </div>
       <div class="questions">
         <details>
-          <summary>固定地址版和通用版有什么区别？</summary>
-          <p>固定地址版只连接 <code>tls://39.108.94.28:47830</code>。如果朋友使用其他服务器，请下载 <a href="{{windows}}">Windows 通用版</a>，登录时填写对方提供的地址。</p>
+          <summary>{{edition}} 和通用版有什么区别？</summary>
+          <p>{{edition}} 只连接 <code>{{address}}</code>。如果朋友使用其他服务器，请下载 <a href="{{windows}}">Windows 通用版</a>，登录时填写对方提供的地址。</p>
         </details>
         <details>
           <summary>能在 Mac 或手机上使用吗？</summary>
@@ -233,7 +233,7 @@ docker compose up -d --build</code></pre>
         </details>
         <details id="verify">
           <summary>如何校验 Windows 安装包？</summary>
-          <p>Windows 安装包未做代码签名。下载 {{tag}} 固定地址版后，在下载目录打开 PowerShell，运行下面的命令。</p>
+          <p>Windows 安装包未做代码签名。下载 {{tag}} {{edition}} 后，在下载目录打开 PowerShell，运行下面的命令。</p>
           <pre><code>Get-FileHash .\{{setup}} -Algorithm SHA256</code></pre>
           <p>将输出与下方的 SHA-256 逐位比对，忽略大小写。如果两者不一致，请勿运行安装包。</p>
           <pre><code>{{digest}}</code></pre>

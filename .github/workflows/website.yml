@@ -20,12 +20,12 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Verify and package the latest stable fixed client
+      - name: Verify and package the latest stable Public Server client
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          gh release download "$tag" -D packages -p '*-Setup-x64-TLS-39.108.94.28.exe' -p SHA256SUMS.txt
+          gh release download "$tag" -D packages -p 'Dusklink-Setup-x64-Public-Server.exe' -p '4dm-Setup-x64-TLS-*.exe' -p SHA256SUMS.txt
           python3 website/build.py packages _site --tag "$tag"
       - uses: actions/upload-pages-artifact@v5
         with:
