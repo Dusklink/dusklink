@@ -56,7 +56,9 @@ cargo test --locked --manifest-path native-rtc/Cargo.toml
 
 浏览器通话和容器重启测试见 [CI 工作流](https://github.com/Dusklink/dusklink/blob/main/.github/workflows/ci.yml)。音频自动化测试使用合成信号。涉及设备切换、蓝牙或回声消除时，请在提交说明中写明实测设备和仍需验证的场景。
 
-CI 按任务和架构缓存 Rust 依赖。macOS 测试和两个架构的打包任务并行运行，发布前请确认测试通过。Windows 和 macOS 在打包输入、编译器和运行器镜像版本一致时复用成品，上传前仍会核对 SHA-256。修改打包输入范围时，请同步检查 [缓存键脚本](.github/scripts/desktop-key.sh) 中的排除项。
+分支推送、Pull Request 和手动运行 CI 时会执行完整测试。发布前请确认目标提交已通过测试。推送 `v` 开头的发布标签时跳过测试，只构建、校验并上传 Windows、macOS 和 Linux 发布包。
+
+CI 按任务和架构缓存 Rust 依赖。Windows 和 macOS 在打包输入、编译器和运行器镜像版本一致时复用成品，上传前仍会核对 SHA-256。修改打包输入范围时，请同步检查 [缓存键脚本](.github/scripts/desktop-key.sh) 中的排除项。
 
 ## Windows 打包
 

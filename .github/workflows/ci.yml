@@ -8,6 +8,7 @@ concurrency:
 
 jobs:
   windows:
+    if: &run-tests github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +30,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
   macos-test:
+    if: *run-tests
     runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -128,8 +130,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked -p dusklink-server
+        if: *run-tests
+      - if: *run-tests
+        run: cargo test --locked -p dusklink-server
       - name: Test browser chat and calls with simulated devices
+        if: *run-tests
         run: |
           npm install --prefix "$RUNNER_TEMP/web-test" --ignore-scripts playwright-core@1.66.1
           export NODE_PATH="$RUNNER_TEMP/web-test/node_modules"
@@ -148,20 +153,25 @@ jobs:
           load: true
           cache-from: type=gha,scope=dusklink-server
           cache-to: type=gha,scope=dusklink-server,mode=min,ignore-error=true
-      - run: docker compose up -d --no-build
+      - id: start
+        if: *run-tests
+        run: docker compose up -d --no-build
       - name: Check protocol and storage after restart
+        if: *run-tests
         run: |
           export PYTHONPATH=extensions/examples
           python3 server/tests/container_smoke.py setup
           docker compose restart server
           python3 server/tests/container_smoke.py verify
-      - name: Export tested Linux server image
+      - name: Export Linux server image
         if: github.event_name != 'pull_request'
         shell: bash
+        env:
+          SOURCE_IMAGE: ${{ steps.compose.outputs.image }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("server/Cargo.toml", "rb"))["package"]["version"])')
           image="localhost/dusklink-server:$version"
-          docker tag "$(docker compose images -q server)" "$image"
+          docker tag "$SOURCE_IMAGE" "$image"
           test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
           docker save "$image" | gzip -n > dusklink-server-linux-amd64.tar.gz
           sha256sum dusklink-server-linux-amd64.tar.gz > SHA256SUMS-linux.txt
@@ -174,7 +184,7 @@ jobs:
             SHA256SUMS-linux.txt
           if-no-files-found: error
           compression-level: 0
-      - if: failure()
+      - if: failure() && steps.start.outcome != 'skipped'
         run: docker compose logs
-      - if: always()
+      - if: always() && steps.start.outcome != 'skipped'
         run: docker compose down
