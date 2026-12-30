@@ -1,4 +1,4 @@
-# Dusklink 1.0.8 服务端与接口
+# Dusklink 1.0.9 服务端与接口
 
 ## 社区身份组权限
 
@@ -116,7 +116,7 @@ docker load -i dusklink-server-linux-amd64.tar.gz
 docker run -d --name dusklink --init --restart unless-stopped \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   -v dusklink-data:/data -p 127.0.0.1:47830:47830 -p 127.0.0.1:8787:8787 \
-  localhost/dusklink-server:1.0.8 --web 0.0.0.0:8787
+  localhost/dusklink-server:1.0.9 --web 0.0.0.0:8787
 ```
 
 Compose 停服备份示例（在仓库根目录执行）。

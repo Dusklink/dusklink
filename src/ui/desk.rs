@@ -1257,7 +1257,7 @@ impl Desk {
                 )
                 .child(text(
                     if self.client.secure() && self.registration.is_some() {
-                        "TLS 1.3 已连接 · 证书已验证"
+                        "上次连接已验证服务器证书 · TLS 1.3"
                     } else if self.client.secure() {
                         "等待验证服务器证书"
                     } else {

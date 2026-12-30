@@ -19,6 +19,29 @@ pub struct Client {
 }
 const MAX: usize = 12 * 1024 * 1024;
 type Secure = StreamOwned<ClientConnection, TcpStream>;
+
+// Retry only the connection setup. Once the RPC body is written, the server
+// may already have processed a login or created an account.
+fn connect_for_auth<T>(mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for delay in [200, 600] {
+        match open() {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::UnexpectedEof
+                        | io::ErrorKind::BrokenPipe
+                ) =>
+            {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    open()
+}
+
 pub(crate) trait Tunnel: Read + Write + Send {
     fn socket(&self) -> &TcpStream;
 }
@@ -158,6 +181,11 @@ impl Client {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let retry = req["op"] == "send" && req["nonce"].is_string();
+        // The saved-session check uses the friends RPC.
+        let auth = matches!(
+            req["op"].as_str(),
+            Some("hello" | "login" | "register" | "friends")
+        );
         // A stalled signaling request must leave time to retry before the
         // server expires this call. Keep the longer timeout for other RPCs.
         let timeout = match req["op"].as_str() {
@@ -165,7 +193,7 @@ impl Client {
             _ => Duration::from_secs(12),
         };
         drop(req);
-        let result = self.transmit(&bytes, timeout);
+        let result = self.transmit(&bytes, timeout, auth);
         if retry
             && result.as_ref().is_err_and(|e| {
                 matches!(
@@ -179,13 +207,22 @@ impl Client {
                 )
             })
         {
-            return self.transmit(&bytes, timeout);
+            return self.transmit(&bytes, timeout, auth);
         }
         result
     }
-    fn transmit(&self, bytes: &[u8], timeout: Duration) -> io::Result<(Value, Duration)> {
+    fn transmit(
+        &self,
+        bytes: &[u8],
+        timeout: Duration,
+        auth: bool,
+    ) -> io::Result<(Value, Duration)> {
         if self.secure() {
-            let stream = self.tls(3)?;
+            let stream = if auth {
+                connect_for_auth(|| self.tls(3))?
+            } else {
+                self.tls(3)?
+            };
             stream.sock.set_read_timeout(Some(timeout))?;
             Self::exchange(stream, bytes)
         } else {
@@ -214,6 +251,9 @@ impl Client {
     }
     pub(crate) fn connection_error(&self, e: &io::Error) -> String {
         match e.kind() {
+            io::ErrorKind::ConnectionReset => {
+                format!("连接被重置，请稍后重试。若持续出现，请检查网络和服务端 ({e})")
+            }
             _ if self.secure() => format!("TLS 连接失败，请检查地址、证书和服务端 ({e})"),
             io::ErrorKind::InvalidInput => "请使用 IP:端口 或 域名:端口 格式".to_owned(),
             io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => {
@@ -298,6 +338,37 @@ pub(crate) fn local_server(mut server: dusklink_server::Server, tls: bool) -> Cl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_retries_a_reset_before_sending_the_request() {
+        let mut attempts = 0;
+        let socket = connect_for_auth(|| {
+            attempts += 1;
+            if attempts == 1 {
+                Err(io::ErrorKind::ConnectionReset.into())
+            } else {
+                Ok("connected")
+            }
+        });
+        assert_eq!(socket.unwrap(), "connected");
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn auth_limits_retries_and_stops_on_certificate_errors() {
+        for (kind, expected) in [
+            (io::ErrorKind::ConnectionReset, 3),
+            (io::ErrorKind::InvalidData, 1),
+        ] {
+            let mut attempts = 0;
+            let result: io::Result<()> = connect_for_auth(|| {
+                attempts += 1;
+                Err(kind.into())
+            });
+            assert_eq!(result.unwrap_err().kind(), kind);
+            assert_eq!(attempts, expected);
+        }
+    }
 
     #[test]
     fn timed_rpc_returns_a_sample_on_plain_and_tls_connections() {
