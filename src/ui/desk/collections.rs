@@ -48,7 +48,7 @@ fn reaction<'a>(m: &'a V, emoji: &str) -> Option<&'a V> {
 
 impl Desk {
     pub(super) fn collection_buttons(&self, cx: &mut Context<Self>) -> Div {
-        let mut tools = row().gap(px(2.));
+        let mut tools = spaced_row(2.);
         for filter in [Collection::Pinned, Collection::Saved, Collection::Files] {
             if filter == Collection::Pinned && self.data.server == 0 {
                 continue;
@@ -109,7 +109,7 @@ impl Desk {
             );
         }
         let saved = m["saved"] == true;
-        let mut actions = row().gap(px(8.)).child(
+        let mut actions = spaced_row(8.).child(
             chip(
                 "change-save",
                 if saved { "bookmark-minus" } else { "bookmark" },
@@ -138,7 +138,7 @@ impl Desk {
                 })),
             );
         }
-        col().gap(px(12.)).child(choices).child(actions)
+        spaced_col(12.).child(choices).child(actions)
     }
 
     pub(super) fn reaction_bar(&self, m: &V, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -165,14 +165,11 @@ impl Desk {
                         12.,
                         if mine { MINT } else { LIGHT },
                     ))
-                    .tooltip(move |w, c| {
-                        component::tooltip::Tooltip::new(if mine {
-                            "撤回我的回应"
-                        } else {
-                            "添加回应"
-                        })
-                        .build(w, c)
-                    })
+                    .tooltip(tip(if mine {
+                        "撤回我的回应"
+                    } else {
+                        "添加回应"
+                    }))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.change_message(mid, "set_reaction", Some(symbol), cx);
                     })),

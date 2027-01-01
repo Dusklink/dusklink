@@ -24,14 +24,16 @@ pub(super) fn allow(mask: i64, bit: i64) -> Result<()> {
         Err(Client("身份组没有此权限"))
     }
 }
-pub(super) fn rights(db: &Connection, server: Id, user: Id) -> Result<i64> {
+// Read the role, effective permissions and explicit group assignment in one snapshot.
+pub(super) fn membership(db: &Connection, server: Id, user: Id) -> Result<(String, i64, bool)> {
     db.query_row(
-        "SELECT CASE WHEN m.role!='member' THEN ?3 ELSE coalesce(g.permissions,?4) END
+        "SELECT m.role, CASE WHEN m.role!='member' THEN ?3 ELSE coalesce(g.permissions,?4) END,
+            a.user IS NOT NULL
      FROM memberships m LEFT JOIN assigned_groups a ON m.server=a.server AND m.user=a.user
      LEFT JOIN role_groups g ON g.server=a.server AND g.id=a.group_id
      WHERE m.server=?1 AND m.user=?2",
         [server, user, perm::ALL, perm::MEMBER],
-        |r| r.get(0),
+        |r| r.try_into(),
     )
     .optional()?
     .ok_or(Client("不是此社区的成员"))
@@ -41,14 +43,7 @@ pub(super) fn channel_rights(db: &Connection, ch: Id, user: Id) -> Result<i64> {
         .query_row("SELECT server FROM channels WHERE id=?", [ch], |r| r.get(0))
         .optional()?
         .ok_or(Client("频道不存在或无权访问"))?;
-    rights(db, server, user)
-}
-pub(super) fn assigned(db: &Connection, server: Id, user: Id) -> Result<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assigned_groups WHERE server=? AND user=?)",
-        [server, user],
-        |r| r.get(0),
-    )?)
+    Ok(membership(db, server, user)?.1)
 }
 pub(super) fn blocked_voice(db: &Connection, server: Id) -> Result<Vec<Id>> {
     let mut stmt=db.prepare("SELECT a.user FROM assigned_groups a JOIN role_groups g ON a.server=g.server AND a.group_id=g.id WHERE a.server=? AND g.permissions & ? = 0")?;
@@ -109,7 +104,7 @@ pub(super) fn modify(db: &Connection, server: Id, op: &str, q: &Value) -> Result
         }
         "assign_group" => {
             let user = id(q, "user")?;
-            if role(db, server, user)? != "member" {
+            if membership(db, server, user)?.0 != "member" {
                 return Err(Client("只能给普通成员分配自定义身份组"));
             }
             if group == 0 {

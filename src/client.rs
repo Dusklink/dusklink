@@ -22,7 +22,7 @@ type Secure = StreamOwned<ClientConnection, TcpStream>;
 
 // Retry only the connection setup. Once the RPC body is written, the server
 // may already have processed a login or created an account.
-fn connect_for_auth<T>(mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn retry_connection<T>(mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     for delay in [200, 600] {
         match open() {
             Err(e)
@@ -116,7 +116,13 @@ impl Client {
     }
     pub(crate) fn stream(&self, action: u8) -> io::Result<Box<dyn Tunnel>> {
         if self.secure() {
-            Ok(Box::new(self.tls(action)?))
+            // Call relays already handle reconnection in the signaling loop.
+            let stream = if action == dusklink_server::protocol::COMPONENT {
+                retry_connection(|| self.tls(action))?
+            } else {
+                self.tls(action)?
+            };
+            Ok(Box::new(stream))
         } else {
             Ok(Box::new(crate::room::handshake(&self.addr, action)?))
         }
@@ -181,10 +187,21 @@ impl Client {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let retry = req["op"] == "send" && req["nonce"].is_string();
-        // The saved-session check uses the friends RPC.
-        let auth = matches!(
+        // Each desktop refresh opens several short-lived connections.
+        let retry_setup = matches!(
             req["op"].as_str(),
-            Some("hello" | "login" | "register" | "friends")
+            Some(
+                "hello"
+                    | "login"
+                    | "register"
+                    | "friends"
+                    | "servers"
+                    | "channels"
+                    | "members"
+                    | "messages"
+                    | "avatars"
+                    | "mark_read"
+            )
         );
         // A stalled signaling request must leave time to retry before the
         // server expires this call. Keep the longer timeout for other RPCs.
@@ -193,7 +210,7 @@ impl Client {
             _ => Duration::from_secs(12),
         };
         drop(req);
-        let result = self.transmit(&bytes, timeout, auth);
+        let result = self.transmit(&bytes, timeout, retry_setup);
         if retry
             && result.as_ref().is_err_and(|e| {
                 matches!(
@@ -207,7 +224,7 @@ impl Client {
                 )
             })
         {
-            return self.transmit(&bytes, timeout, auth);
+            return self.transmit(&bytes, timeout, retry_setup);
         }
         result
     }
@@ -215,11 +232,11 @@ impl Client {
         &self,
         bytes: &[u8],
         timeout: Duration,
-        auth: bool,
+        retry_setup: bool,
     ) -> io::Result<(Value, Duration)> {
         if self.secure() {
-            let stream = if auth {
-                connect_for_auth(|| self.tls(3))?
+            let stream = if retry_setup {
+                retry_connection(|| self.tls(3))?
             } else {
                 self.tls(3)?
             };
@@ -313,7 +330,16 @@ fn lost_send_ack_reuses_the_same_payload_and_nonce() {
 }
 
 #[cfg(test)]
-pub(crate) fn local_server(mut server: dusklink_server::Server, tls: bool) -> Client {
+pub(crate) fn local_server(server: dusklink_server::Server, tls: bool) -> Client {
+    local_server_with_interruption(server, tls, false)
+}
+
+#[cfg(test)]
+fn local_server_with_interruption(
+    mut server: dusklink_server::Server,
+    tls: bool,
+    interrupt: bool,
+) -> Client {
     use std::{fs, net::TcpListener, thread};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = Client {
@@ -331,7 +357,14 @@ pub(crate) fn local_server(mut server: dusklink_server::Server, tls: bool) -> Cl
         client.trust = Some(crate::client::make_config(Some(chain)).unwrap());
         client.addr = format!("tls://{}", client.addr);
     }
-    thread::spawn(move || server.accept(listener.accept().unwrap().0));
+    thread::spawn(move || {
+        if interrupt {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.read_exact(&mut [0; 1]).unwrap();
+            drop(socket);
+        }
+        server.accept(listener.accept().unwrap().0)
+    });
     client
 }
 
@@ -340,9 +373,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auth_retries_a_reset_before_sending_the_request() {
+    fn retries_a_reset_before_sending_the_request() {
         let mut attempts = 0;
-        let socket = connect_for_auth(|| {
+        let socket = retry_connection(|| {
             attempts += 1;
             if attempts == 1 {
                 Err(io::ErrorKind::ConnectionReset.into())
@@ -355,19 +388,44 @@ mod tests {
     }
 
     #[test]
-    fn auth_limits_retries_and_stops_on_certificate_errors() {
+    fn limits_retries_and_stops_on_certificate_errors() {
         for (kind, expected) in [
             (io::ErrorKind::ConnectionReset, 3),
             (io::ErrorKind::InvalidData, 1),
         ] {
             let mut attempts = 0;
-            let result: io::Result<()> = connect_for_auth(|| {
+            let result: io::Result<()> = retry_connection(|| {
                 attempts += 1;
                 Err(kind.into())
             });
             assert_eq!(result.unwrap_err().kind(), kind);
             assert_eq!(attempts, expected);
         }
+    }
+
+    #[test]
+    fn sync_and_update_check_recover_from_interrupted_tls_handshakes() {
+        use dusklink_server::protocol::{COMPONENT_UNAVAILABLE, UPDATE_MANIFEST};
+        for op in [
+            "login",
+            "servers",
+            "channels",
+            "friends",
+            "members",
+            "messages",
+            "avatars",
+            "mark_read",
+        ] {
+            let client = local_server_with_interruption(Default::default(), true, true);
+            // No credentials. An application error proves the RPC reached the server.
+            let reply = client.request(json!({"op":op})).unwrap();
+            assert!(reply["error"].is_string(), "{op}");
+        }
+        let client = local_server_with_interruption(Default::default(), true, true);
+        let (code, _) = client
+            .component(UPDATE_MANIFEST, crate::room::TIMEOUT)
+            .unwrap();
+        assert_eq!(code, COMPONENT_UNAVAILABLE);
     }
 
     #[test]

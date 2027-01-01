@@ -30,7 +30,8 @@ mod groups;
 mod inbox;
 mod live;
 pub use groups::permissions;
-use groups::{allow, channel_rights, rights};
+use groups::{allow, channel_rights, membership};
+use live::History;
 use permissions as perm;
 
 /// Channel-wide restrictions, independent of a member's permission to join.
@@ -95,6 +96,15 @@ fn item_page(items: Vec<Value>) -> Value {
 }
 fn digest(key: &str) -> Vec<u8> {
     Sha256::digest(key.as_bytes()).to_vec()
+}
+fn session_user(db: &Connection, key: &[u8]) -> Result<Id> {
+    db.query_row(
+        "SELECT user FROM sessions WHERE digest=? AND expires>unixepoch()",
+        [key],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or(Client("登录已过期，请重新登录"))
 }
 fn invite() -> String {
     Uuid::new_v4().simple().to_string()
@@ -171,6 +181,9 @@ pub struct Social {
     live: live::Changes,
 }
 impl Social {
+    fn connection(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.db.lock().map_err(|_| Client("服务暂不可用"))
+    }
     pub fn open(path: &Path) -> io::Result<Self> {
         let db = Connection::open(path).map_err(io::Error::other)?;
         let version: i64 = db
@@ -263,17 +276,10 @@ impl Social {
         if op == "change_password" {
             return self.change_password(q, &key);
         }
-        let mut db = self.db.lock().map_err(|_| Client("服务暂不可用"))?;
+        let mut db = self.connection()?;
         let tx = db.transaction()?;
-        let me: Id = tx
-            .query_row(
-                "SELECT user FROM sessions WHERE digest=? AND expires>unixepoch()",
-                [&key],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or(Client("登录已过期，请重新登录"))?;
-        let changed = live::mutation(&tx, me, op, q)?;
+        let me = session_user(&tx, &key)?;
+        let mut changed = None;
         let mut out = match op {
             "inbox" => inbox::page(&tx, me, q)?,
             "set_avatar" => {
@@ -332,8 +338,21 @@ impl Social {
             "add_friend" | "accept_friend" | "remove_friend" | "friends" => {
                 friends(&tx, me, op, q)?
             }
-            "send" | "messages" | "download" | "delete_message" | "edit_message" | "mark_read"
-            | "set_pin" | "set_bookmark" | "set_reaction" => messages(&tx, me, op, q)?,
+            "download" | "delete_message" => {
+                let (reply, deleted) = message_by_id(&tx, me, op, q)?;
+                changed = deleted;
+                reply
+            }
+            "send" | "messages" | "edit_message" | "mark_read" | "set_pin" | "set_bookmark"
+            | "set_reaction" => {
+                let notify = matches!(op, "send" | "edit_message" | "set_pin" | "set_reaction");
+                if notify && !q["channel"].is_i64() {
+                    id(q, "user")?;
+                }
+                let history = conversation(&tx, me, op, q)?;
+                changed = notify.then_some(history);
+                messages(&tx, me, op, q, history)?
+            }
             "channels" => {
                 let mut channels = community(&tx, me, op, q)?;
                 self.calls.roster(&mut channels);
@@ -424,20 +443,18 @@ impl Social {
         let _guard = self.auth.lock().map_err(|_| Client("登录服务暂不可用"))?;
         let expired = || Client("登录已过期，请重新登录");
         let (me, hash): (Id, String) = self
-            .db
-            .lock()
-            .map_err(|_| Client("服务暂不可用"))?
+            .connection()?
             .query_row(
                 "SELECT id,password_hash FROM users JOIN sessions ON user=id
                         WHERE digest=? AND expires>unixepoch()",
                 [key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.try_into(),
             )
             .optional()?
             .ok_or_else(expired)?;
         verify_password(current, &hash)?;
         let replacement = hash_password(new)?;
-        let mut db = self.db.lock().map_err(|_| Client("服务暂不可用"))?;
+        let mut db = self.connection()?;
         let tx = db.transaction()?;
         // A logout may have completed while the password was being hashed.
         if tx.execute("UPDATE users SET password_hash=? WHERE id=? AND password_hash=?
@@ -456,13 +473,11 @@ impl Social {
         let password = password_field(q, "password")?;
         let _guard = self.auth.lock().map_err(|_| Client("登录服务暂不可用"))?;
         let existing: Option<(Id, String, String)> = self
-            .db
-            .lock()
-            .map_err(|_| Client("服务暂不可用"))?
+            .connection()?
             .query_row(
                 "SELECT id,name,password_hash FROM users WHERE name=?",
                 [&username],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| r.try_into(),
             )
             .optional()?;
         let new_hash = if register {
@@ -475,7 +490,7 @@ impl Social {
             verify_password(password, hash)?;
             None
         };
-        let mut db = self.db.lock().map_err(|_| Client("服务暂不可用"))?;
+        let mut db = self.connection()?;
         let tx = db.transaction()?;
         let (uid, name) = if let Some((uid, name, _)) = existing {
             (uid, name)
@@ -501,15 +516,6 @@ impl Social {
     }
 }
 
-fn role(db: &Connection, server: Id, user: Id) -> Result<String> {
-    db.query_row(
-        "SELECT role FROM memberships WHERE server=? AND user=?",
-        [server, user],
-        |r| r.get(0),
-    )
-    .optional()?
-    .ok_or(Client("不是此社区的成员"))
-}
 fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
     match op {
         "servers" => {
@@ -583,11 +589,11 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
                  LEFT JOIN voice_restrictions v ON v.channel=c.id
                  WHERE c.id=? AND m.user=? AND c.kind='voice'",
                     [channel, me],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| r.try_into(),
                 )
                 .optional()?
                 .ok_or(Client("不是语音频道或无权加入"))?;
-            allow(rights(db, server, me)?, perm::VOICE)?;
+            allow(membership(db, server, me)?.1, perm::VOICE)?;
             return Ok(
                 json!({"id":me,"name":name,"channel":channel,"server":server,"voice_restrictions":disabled}),
             );
@@ -595,7 +601,7 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
         _ => (),
     }
     let server = id(q, "server")?;
-    let mine = role(db, server, me)?;
+    let (mine, mask, _) = membership(db, server, me)?;
     match op {
         "channels" => list(
             db,
@@ -642,7 +648,7 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
             }
             let target = id(q, "user")?;
             let next = field(q, "role")?;
-            if role(db, server, target)? == "owner" || !matches!(next, "member" | "admin") {
+            if membership(db, server, target)?.0 == "owner" || !matches!(next, "member" | "admin") {
                 return Err(Client("无效的身份组变更"));
             }
             db.execute(
@@ -657,16 +663,11 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
         }
         "kick" | "leave_server" => {
             let target = if op == "kick" { id(q, "user")? } else { me };
-            let other = role(db, server, target)?;
-            if other == "owner"
-                || (op == "kick"
-                    && (me == target
-                        || !(mine == "owner"
-                            || (other == "member"
-                                && (mine == "admin"
-                                    || (rights(db, server, me)? & perm::KICK != 0
-                                        && !groups::assigned(db, server, target)?))))))
-            {
+            let (other, _, assigned) = membership(db, server, target)?;
+            let can_kick = mine == "owner"
+                || (other == "member"
+                    && (mine == "admin" || (mask & perm::KICK != 0 && !assigned)));
+            if other == "owner" || (op == "kick" && (me == target || !can_kick)) {
                 return Err(Client("无法移除此成员"));
             }
             db.execute(
@@ -676,7 +677,7 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "create_channel" => {
-            allow(rights(db, server, me)?, perm::CHANNELS)?;
+            allow(mask, perm::CHANNELS)?;
             let name = label(q, "name", 48)?;
             let kind = field(q, "kind")?;
             if !matches!(kind, "text" | "voice") {
@@ -694,7 +695,7 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
             Ok(json!({"id":channel}))
         }
         "edit_channel" => {
-            allow(rights(db, server, me)?, perm::CHANNELS)?;
+            allow(mask, perm::CHANNELS)?;
             let channel = id(q, "channel")?;
             let name = label(q, "name", 48)?;
             match db.execute(
@@ -715,7 +716,7 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
             }
         }
         "delete_channel" => {
-            allow(rights(db, server, me)?, perm::CHANNELS)?;
+            allow(mask, perm::CHANNELS)?;
             if db.execute(
                 "DELETE FROM channels WHERE server=? AND id=?",
                 [server, id(q, "channel")?],
@@ -726,7 +727,6 @@ fn community(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "edit_server" | "rotate_invite" => {
-            let mask = rights(db, server, me)?;
             if op == "edit_server" {
                 allow(mask, perm::EDIT_SERVER)?;
                 let name = label(q, "name", 48)?;
@@ -819,43 +819,46 @@ fn file(q: &Value) -> Result<(Option<String>, Option<Vec<u8>>)> {
     }
     Ok((Some(name), Some(data)))
 }
-fn message_by_id(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
+fn message_by_id(db: &Connection, me: Id, op: &str, q: &Value) -> Result<(Value, Option<History>)> {
     let download = op == "download";
     let msg = id(q, if download { "file" } else { "id" })?;
     let (sender, recipient, channel): (Id, Option<Id>, Option<Id>) = db
         .query_row(
             "SELECT sender,recipient,channel FROM messages WHERE id=?",
             [msg],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| r.try_into(),
         )
         .optional()?
         .ok_or(Client("消息不存在"))?;
-    if let Some(ch) = channel {
+    // A delete identifies only a message. Always use its stored conversation for notification.
+    let history = if let Some(ch) = channel {
         let mask = channel_rights(db, ch, me)?;
         if !download && sender != me {
             allow(mask, perm::MODERATE)?;
         }
+        History::Channel(ch)
     } else if let Some(recipient) = recipient {
         if me != sender && (me != recipient || !download) {
             return Err(Client("无权操作此消息"));
         }
         require_friend(db, me, if me == sender { recipient } else { sender })?;
+        live::direct(sender, recipient)
     } else {
         return Err(Client("消息不存在"));
-    }
+    };
     if download {
         let (name, data): (String, Vec<u8>) = db
             .query_row(
                 "SELECT filename,payload FROM messages WHERE id=? AND payload IS NOT NULL",
                 [msg],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.try_into(),
             )
             .optional()?
             .ok_or(Client("附件不存在"))?;
-        Ok(json!({"filename":name,"data":STANDARD.encode(data)}))
+        Ok((json!({"filename":name,"data":STANDARD.encode(data)}), None))
     } else {
         db.execute("DELETE FROM messages WHERE id=?", [msg])?;
-        Ok(json!({"ok":true}))
+        Ok((json!({"ok":true}), Some(history)))
     }
 }
 fn valid_body(text: &str, has_file: bool) -> Result<&str> {
@@ -869,12 +872,9 @@ fn valid_body(text: &str, has_file: bool) -> Result<&str> {
     Ok(body)
 }
 
-fn messages(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
-    if matches!(op, "download" | "delete_message") {
-        return message_by_id(db, me, op, q);
-    }
-    // All read, edit and reply requests use the same authorized conversation.
-    let (channel, user) = match (q["channel"].as_i64(), q["user"].as_i64()) {
+// Subscriptions, reads and mutations share the same authorization checks.
+fn conversation(db: &Connection, me: Id, op: &str, q: &Value) -> Result<History> {
+    match (q["channel"].as_i64(), q["user"].as_i64()) {
         (Some(c), None) => {
             let mask = channel_rights(db, c, me)?;
             match op {
@@ -888,16 +888,23 @@ fn messages(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
                 "set_reaction" if q["active"] == true => allow(mask, perm::REACT)?,
                 _ => (),
             }
-            (Some(c), None)
+            Ok(History::Channel(c))
         }
         (None, Some(u)) => {
             if op == "set_pin" {
                 return Err(Client("只能置顶频道消息"));
             }
             require_friend(db, me, u)?;
-            (None, Some(u))
+            Ok(live::direct(me, u))
         }
-        _ => return Err(Client("请指定一个频道或好友")),
+        _ => Err(Client("请指定一个频道或好友")),
+    }
+}
+
+fn messages(db: &Connection, me: Id, op: &str, q: &Value, history: History) -> Result<Value> {
+    let (channel, user) = match history {
+        History::Channel(ch) => (Some(ch), None),
+        History::Direct(a, b) => (None, Some(if a == me { b } else { a })),
     };
     let scope = if channel.is_some() {
         "m.channel=?1"
@@ -910,7 +917,7 @@ fn messages(db: &Connection, me: Id, op: &str, q: &Value) -> Result<Value> {
         let sql = format!(
             "SELECT m.sender,m.filename IS NOT NULL FROM messages m WHERE {scope} AND m.id=?3"
         );
-        db.query_row(&sql, [target, me, mid], |r| Ok((r.get(0)?, r.get(1)?)))
+        db.query_row(&sql, [target, me, mid], |r| r.try_into())
             .optional()?
             .ok_or(Client("消息不存在或已被删除"))
     };

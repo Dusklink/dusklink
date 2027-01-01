@@ -1,6 +1,5 @@
 use super::*;
 use crate::keys::{self, ACTIONS, Action, Binding, MAX_DELAY_MS};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 
 pub(super) fn delay_sliders(
     bindings: &keys::Bindings,
@@ -8,27 +7,24 @@ pub(super) fn delay_sliders(
 ) -> [Entity<SliderState>; 2] {
     let values = [bindings.talk_press_ms, bindings.talk_release_ms];
     std::array::from_fn(|i| {
-        let state = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(f32::from(MAX_DELAY_MS))
-                .step(20.)
-                .default_value(f32::from(values[i]))
-        });
-        cx.subscribe(&state, move |s, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Release(value) = event {
-                let ms = (value.start().round() as u16).min(MAX_DELAY_MS);
-                if i == 0 {
-                    s.keys.bindings.talk_press_ms = ms;
-                } else {
-                    s.keys.bindings.talk_release_ms = ms;
+        slider_state(
+            cx,
+            0.,
+            f32::from(MAX_DELAY_MS),
+            20.,
+            f32::from(values[i]),
+            move |s, value, released| {
+                if released {
+                    let ms = value as u16;
+                    if i == 0 {
+                        s.keys.bindings.talk_press_ms = ms;
+                    } else {
+                        s.keys.bindings.talk_release_ms = ms;
+                    }
+                    s.persist_keys();
                 }
-                s.persist_keys();
-            }
-            cx.notify();
-        })
-        .detach();
-        state
+            },
+        )
     })
 }
 
@@ -225,32 +221,23 @@ impl Desk {
 
     pub(super) fn shortcut_page(&self, cx: &mut Context<Self>) -> Div {
         let global = self.keys.bindings.global;
-        let mut rows = col()
-            .rounded(px(10.))
-            .bg(rgb(PANEL))
-            .p(px(16.))
-            .gap(px(8.))
-            .child(
-                row()
-                    .child(bold("通话快捷键", 16., WHITE))
-                    .child(fill())
-                    .child(
-                        chip(
-                            "global-keys",
-                            if global { "check" } else { "minus" },
-                            if global {
-                                "后台生效 · 开"
-                            } else {
-                                "后台生效 · 关"
-                            },
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.keys.bindings.global = !global;
-                            s.save_keys();
-                            cx.notify();
-                        })),
-                    ),
-            );
+        let mut rows =
+            col()
+                .rounded(px(10.))
+                .bg(rgb(PANEL))
+                .p(px(16.))
+                .gap(px(8.))
+                .child(
+                    row()
+                        .child(bold("通话快捷键", 16., WHITE))
+                        .child(fill())
+                        .child(toggle_chip("global-keys", "后台生效", global).on_click(
+                            redraw_after(cx, move |s, _, _| {
+                                s.keys.bindings.global = !global;
+                                s.save_keys();
+                            }),
+                        )),
+                );
         for action in ACTIONS {
             let editing = self.keys.recording == Some(action);
             let label = self.keys.bindings.label(action);
@@ -282,14 +269,13 @@ impl Desk {
                         .when(editing, |b| {
                             b.bg(rgb(SELECTED)).border_1().border_color(rgb(FOCUS))
                         })
-                        .on_click(cx.listener(move |s, _, w, cx| {
+                        .on_click(redraw_after(cx, move |s, w, cx| {
                             s.reset_keys();
                             s.error.clear();
                             if !editing {
                                 s.keys.recording = Some(action);
                             }
                             s.shortcuts.focus(w, cx);
-                            cx.notify();
                         })),
                     ),
             );
@@ -303,18 +289,10 @@ impl Desk {
         for (slider, label) in self.talk_delays.iter().zip(["按下后开麦", "松开后关麦"]) {
             let ms = slider.read(cx).value().start().round() as u16;
             delays = delays.child(
-                row()
-                    .gap(px(14.))
+                spaced_row(14.)
                     .h(px(32.))
                     .child(text(label, 14., LIGHT).w(px(94.)))
-                    .child(
-                        fill().child(
-                            Slider::new(slider)
-                                .bg(rgb(ACCENT))
-                                .text_color(rgb(WHITE))
-                                .accessibility_label(label),
-                        ),
-                    )
+                    .child(fill().child(slider_control(slider, label, ACCENT)))
                     .child(
                         bold(format!("{ms} 毫秒"), 14., ACCENT)
                             .w(px(82.))
@@ -322,17 +300,17 @@ impl Desk {
                     ),
             );
         }
-        let reset =
-            chip("default-keys", "refresh-cw", "恢复默认").on_click(cx.listener(|s, _, w, cx| {
+        let reset = chip("default-keys", "refresh-cw", "恢复默认").on_click(redraw_after(
+            cx,
+            |s, w, cx| {
                 s.keys.bindings = Default::default();
                 for slider in &s.talk_delays {
                     slider.update(cx, |v, cx| v.set_value(0., w, cx));
                 }
                 s.save_keys();
-                cx.notify();
-            }));
-        col()
-            .gap(px(11.))
+            },
+        ));
+        spaced_col(11.)
             .when(!self.error.is_empty(), |c| c.child(text(self.error.clone(), 14., RED)))
             .child(rows)
             .child(delays)

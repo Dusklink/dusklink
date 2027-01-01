@@ -98,22 +98,18 @@ impl Motion {
     pub fn art(&self, art: Art) -> Div {
         illustration(art, self.elapsed)
     }
-    pub fn mixer(&self, volumes: [u16; 3]) -> Div {
-        illustration(Art::Mixer(volumes), self.elapsed)
-    }
-    pub fn enter(&self, node: Div, delay: f32) -> Div {
-        let t = ease((self.elapsed - delay) / 0.36);
+    pub fn enter(&self, node: Div) -> Div {
+        let t = ease(self.elapsed / 0.36);
         node.relative().top(px((1. - t) * 12.)).opacity(t)
     }
 
-    pub fn hero(&self, scene: Scene, section: &'static str, compact: bool) -> Div {
+    pub fn inbox_header(&self, scene: Scene) -> Div {
         let handoff = ease(self.elapsed / 0.17);
         let previous = self.transition.as_ref().and_then(|t| t.outgoing);
-        let height = if compact { 118. } else { 174. };
         let mut card = div()
             .relative()
             .w_full()
-            .h(px(height))
+            .h(px(118.))
             .flex_shrink_0()
             .rounded(px(12.))
             .overflow_hidden()
@@ -128,35 +124,29 @@ impl Motion {
             && let Some(old) = previous
         {
             card = card.child(
-                hero_layer(old, section, compact, 1.)
+                hero_layer(old, 1.)
                     .top(px(-9. * handoff))
                     .opacity(1. - handoff),
             );
         }
-        card.child(hero_layer(scene, section, compact, self.elapsed))
+        card.child(hero_layer(scene, self.elapsed))
     }
 }
 
-fn hero_layer(scene: Scene, section: &'static str, compact: bool, elapsed: f32) -> Div {
+fn hero_layer(scene: Scene, elapsed: f32) -> Div {
     let reveal = |node: Div, delay: f32| {
         let t = ease((elapsed - delay) / 0.32);
         node.relative().top(px(12. * (1. - t))).opacity(t)
     };
-    let copy = col()
-        .min_w_0()
-        .flex_1()
-        .gap(px(if compact { 1. } else { 6. }))
+    let copy = fill_col()
+        .gap(px(1.))
         .child(reveal(
-            row()
-                .gap(px(8.))
+            spaced_row(8.)
                 .child(icon(scene.icon, 15., WHITE))
-                .child(bold(section, 12., WHITE)),
+                .child(bold("跨社区搜索", 12., WHITE)),
             0.,
         ))
-        .child(reveal(
-            bold(scene.title, if compact { 23. } else { 29. }, WHITE).truncate(),
-            0.035,
-        ))
+        .child(reveal(bold(scene.title, 23., WHITE).truncate(), 0.035))
         .child(reveal(text(scene.caption, 13., LIGHT).truncate(), 0.075));
     row()
         .absolute()

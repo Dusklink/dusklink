@@ -6,20 +6,12 @@ use std::net::TcpListener;
 #[test]
 #[ignore = "requires node, playwright-core and a Chromium browser"]
 fn browser_voice_round_trip() {
-    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (tcp, base, server) = crate::fixtures::server(false);
     let http = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", http.local_addr().unwrap());
-    let mut client = Client {
-        addr: tcp.local_addr().unwrap().to_string(),
-        ..Default::default()
-    };
-    let server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
     server.start_web(http, None).unwrap();
     thread::spawn(move || server.run(tcp));
-    let user = client
-        .rpc(json!({"op":"register","name":"Desktop","password":"test-password"}))
-        .unwrap();
-    client.token = user["token"].as_str().unwrap().to_owned();
+    let (client, user) = crate::fixtures::register(&base, "Desktop");
     let me = user["id"].as_i64().unwrap();
     let group = client
         .rpc(json!({"op":"create_server","name":"Testing"}))
@@ -116,29 +108,14 @@ fn browser_voice_round_trip() {
 #[test]
 fn native_and_turn_share_tls_port() {
     use std::io::{Read, Write};
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, client, server) = crate::fixtures::server(true);
     let addr = listener.local_addr().unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
-    let chain = temp.path().join("test.pem");
-    let key = temp.path().join("test.key");
-    std::fs::write(&chain, cert.cert.pem()).unwrap();
-    std::fs::write(&key, cert.signing_key.serialize_pem()).unwrap();
-    let server = dusklink_server::Server::default()
-        .with_tls(&chain, &key)
-        .unwrap();
     thread::spawn(move || server.run(listener));
-    let trust = crate::client::make_config(Some(chain)).unwrap();
-    let client = Client {
-        addr: format!("tls://{addr}"),
-        trust: Some(trust.clone()),
-        ..Default::default()
-    };
     let user = client
         .rpc(json!({"op":"register","name":"TLS","password":"test-password"}))
         .unwrap();
     assert!(user["id"].is_i64());
-    let conn = rustls::ClientConnection::new(trust, addr.ip().into()).unwrap();
+    let conn = rustls::ClientConnection::new(client.trust.unwrap(), addr.ip().into()).unwrap();
     let mut socket =
         rustls::StreamOwned::new(conn, crate::room::connect(&addr.to_string()).unwrap());
     // An empty STUN Binding request, with a known transaction ID.

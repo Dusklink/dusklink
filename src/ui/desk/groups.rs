@@ -24,7 +24,7 @@ const OPTIONS: [(i64, &str); 11] = [
 ];
 impl Desk {
     pub(super) fn group_list(&self, target: Option<Id>, cx: &mut Context<Self>) -> Div {
-        let mut rows = col().gap(px(8.));
+        let mut rows = spaced_col(8.);
         let current = target
             .and_then(|n| find(&self.data.members, n)["group"].as_i64())
             .unwrap_or_default();
@@ -46,7 +46,7 @@ impl Desk {
                 ))
                 .child(
                     chip("new-group", "plus", "创建身份组")
-                        .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Group(0), w, cx))),
+                        .on_click(open_dialog(Dialog::Group(0), cx)),
                 );
         }
         for g in target
@@ -110,8 +110,7 @@ impl Desk {
                     })),
             );
         }
-        col()
-            .gap(px(12.))
+        spaced_col(12.)
             .child(text("身份组名称  ·  最长 24 字", 13., LIGHT))
             .child(field(&self.arg, "shield", self.busy))
             .child(grid)
@@ -119,9 +118,7 @@ impl Desk {
                 r.child(
                     chip("delete-group", "trash", "删除身份组")
                         .bg(rgb(DANGER))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.open(Dialog::Confirm("delete_group", gid), w, cx)
-                        })),
+                        .on_click(open_dialog(Dialog::Confirm("delete_group", gid), cx)),
                 )
             })
     }

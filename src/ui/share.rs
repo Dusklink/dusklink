@@ -1,6 +1,112 @@
 use super::*;
 use dusklink_screen::{Source, Target};
 
+pub(super) fn download<T: 'static>(
+    client: crate::client::Client,
+    view: &mut T,
+    component: fn(&mut T) -> &mut ffmpeg::Download,
+    finish: impl FnOnce(&mut T, Result<(), String>) + 'static,
+    cx: &mut Context<T>,
+) {
+    let state = component(view);
+    if state.progress.is_some() || ffmpeg::ready() {
+        return;
+    }
+    let progress = Arc::default();
+    state.progress = Some(Arc::clone(&progress));
+    state.error = None;
+    background(
+        cx,
+        move || ffmpeg::install(&client, &progress),
+        move |s, result, cx| {
+            component(s).progress = None;
+            finish(s, result);
+            cx.notify();
+        },
+    );
+    cx.notify();
+}
+
+pub(super) fn indicator() -> Div {
+    div()
+        .absolute()
+        .top(px(9.))
+        .left(px(10.))
+        .child(icon("monitor-up", 16., MINT))
+}
+
+pub(super) fn screen(
+    frame: Option<Picture>,
+    expanded: bool,
+    caption: String,
+    stats: Option<String>,
+    on_expand: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let community = stats.is_some();
+    let info = spaced_row(8.).absolute();
+    let (info, dot, inset, size, color) = if community {
+        let info = info
+            .left(px(13.))
+            .top(px(13.))
+            .rounded(px(9.))
+            .bg(rgba(0x101112da))
+            .p(px(9.));
+        (info, RED, 12., 38., 0x101112db)
+    } else {
+        let info = info
+            .left(px(16.))
+            .top(px(16.))
+            .rounded(px(8.))
+            .bg(rgba(0x101117d9))
+            .px(px(12.))
+            .h(px(33.));
+        (info, 0xff616c, 15., 36., 0x0b0d13c9)
+    };
+    let info = info
+        .child(div().size(px(7.)).rounded_full().bg(rgb(dot)))
+        .child(bold(caption, 13., WHITE))
+        .when_some(stats, |r, label| r.child(text(label, 11., LIGHT)));
+    let glyph = if expanded { "minimize" } else { "maximize" };
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .bg(rgb(BG))
+        .rounded(px(10.))
+        .overflow_hidden()
+        .when(community && frame.is_none(), |s| {
+            s.child(
+                row()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .child(text("等待首帧…", 14., SOFT)),
+            )
+        })
+        .when_some(frame, |s, f| {
+            s.child(
+                img(f)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(10.))
+                    .object_fit(ObjectFit::Contain),
+            )
+        })
+        .child(info)
+        .child(
+            button("expand")
+                .absolute()
+                .right(px(inset))
+                .bottom(px(inset))
+                .size(px(size))
+                .bg(rgba(color))
+                .child(icon(glyph, 19., WHITE))
+                .on_click(on_expand),
+        )
+}
+
 /// Clicking here only installs the viewer. It never opens the source picker.
 pub(super) fn viewer_prompt<T: 'static>(
     caption: String,
@@ -75,7 +181,7 @@ impl Picker {
     }
 
     pub fn view<T: 'static>(&self, get: fn(&mut T) -> &mut Self, cx: &mut Context<T>) -> Div {
-        let mut tabs = row().gap(px(8.));
+        let mut tabs = spaced_row(8.);
         for (display, name) in [(false, "单个窗口"), (true, "整个屏幕")] {
             let active = self.displays == display;
             tabs = tabs.child(
@@ -138,9 +244,8 @@ impl Picker {
                             .min_w_0()
                             .truncate(),
                     )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        get(s).selected = Some(source);
-                        cx.notify();
+                    .on_click(redraw_after(cx, move |s, _, _| {
+                        get(s).selected = Some(source)
                     })),
             );
         }
@@ -161,7 +266,7 @@ impl Picker {
         } else {
             "仅共享选中的窗口。请允许 Dusklink 录制屏幕。"
         };
-        col().gap(px(7.)).child(tabs).child(list).child(text(
+        spaced_col(7.).child(tabs).child(list).child(text(
             hint,
             13.,
             if self.displays { RED } else { SOFT },

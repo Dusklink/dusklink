@@ -3,7 +3,6 @@ use crate::keys::Action;
 use gpui_kit::component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
-    slider::Slider,
 };
 
 // Indices are persisted in audio.json. Keep the order independent of the menus.
@@ -116,11 +115,9 @@ fn share_button(sharing: bool) -> Stateful<Div> {
 
 impl Desk {
     pub(super) fn voice_rules_editor(&self, disabled: i64, cx: &mut Context<Self>) -> Div {
-        let mut editor = col()
-            .gap(px(7.))
+        let mut editor = spaced_col(7.)
             .child(
-                row()
-                    .gap(px(7.))
+                spaced_row(7.)
                     .child(icon("shield", 16., ACCENT))
                     .child(bold("通话权限", 15., WHITE)),
             )
@@ -159,9 +156,8 @@ impl Desk {
                     .child(icon(if allowed { "check" } else { "minus" }, 15., color))
                     .when(dependent, |r| r.cursor_default().opacity(0.65))
                     .when(!dependent && !self.busy, |r| {
-                        r.on_click(cx.listener(move |s, _, _, cx| {
-                            s.voice_rules_draft = Some(disabled ^ bit);
-                            cx.notify();
+                        r.on_click(redraw_after(cx, move |s, _, _| {
+                            s.voice_rules_draft = Some(disabled ^ bit)
                         }))
                     }),
             );
@@ -230,8 +226,7 @@ impl Desk {
             .p(px(10.))
             .gap(px(6.))
             .child(
-                row()
-                    .gap(px(5.))
+                spaced_row(5.)
                     .child(
                         button("to-call")
                             .px(px(5.))
@@ -281,8 +276,7 @@ impl Desk {
             .is_some_and(|c| c.live.allows(voice_rules::SYSTEM));
         let sys = self.system_audio && system_allowed;
         let enabled = changing || self.picker.selected.is_some();
-        col()
-            .gap(px(10.))
+        spaced_col(10.)
             .when(!changing, |r| {
                 r.child(self.picker.view(|s| &mut s.picker, cx))
             })
@@ -291,8 +285,7 @@ impl Desk {
                 let (height, fps) = PRESETS[prefs.quality];
                 let set_quality = |p: &mut settings::Sound, i| p.quality = i;
                 r.child(
-                    row()
-                        .gap(px(12.))
+                    spaced_row(12.)
                         .child(share_dropdown(
                             "分辨率",
                             138.,
@@ -350,10 +343,7 @@ impl Desk {
                             14.,
                             WHITE,
                         ))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.system_audio = !s.system_audio;
-                            cx.notify();
-                        })),
+                        .on_click(redraw_after(cx, |s, _, _| s.system_audio = !s.system_audio)),
                 )
                 .child(text(
                     "系统声音包括其他应用、通知和通话声音，可能产生回音。",
@@ -409,8 +399,7 @@ impl Desk {
             } else {
                 (count as f32).sqrt().ceil() as usize
             });
-        let mut grid = col()
-            .gap(px(10.))
+        let mut grid = spaced_col(10.)
             .w_full()
             .min_h_0()
             .when(small, |g| g.h(px(110.)).flex_shrink_0())
@@ -419,8 +408,7 @@ impl Desk {
         for (index, (n, p)) in c.live.people.iter().enumerate() {
             if index % columns == 0 {
                 tiles =
-                    row()
-                        .gap(px(10.))
+                    spaced_row(10.)
                         .w_full()
                         .flex_1()
                         .min_h(px(if small { 108. } else { 154. }));
@@ -436,10 +424,8 @@ impl Desk {
                 p.name.clone()
             };
             tiles = tiles.child(
-                col()
-                    .flex_1()
+                fill_col()
                     .h_full()
-                    .min_w_0()
                     .items_center()
                     .justify_center()
                     .relative()
@@ -465,14 +451,11 @@ impl Desk {
                                 .absolute()
                                 .right(px(8.))
                                 .top(px(8.))
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.open(Dialog::Volume(peer), w, cx)
-                                })),
+                                .on_click(open_dialog(Dialog::Volume(peer), cx)),
                         )
                     })
                     .child(
-                        row()
-                            .gap(px(6.))
+                        spaced_row(6.)
                             .px(px(6.))
                             .max_w_full()
                             .child(bold(name, 13., WHITE).truncate())
@@ -490,13 +473,7 @@ impl Desk {
                                 fg,
                             )),
                     )
-                    .when(p.sharing, |s| {
-                        s.child(div().absolute().top(px(9.)).left(px(10.)).child(icon(
-                            "monitor-up",
-                            16.,
-                            MINT,
-                        )))
-                    })
+                    .when(p.sharing, |s| s.child(share::indicator()))
                     .when(!p.connected, |s| {
                         s.child(text(
                             if c.started.elapsed().as_secs() > 12 {
@@ -532,68 +509,19 @@ impl Desk {
         } else {
             "解码"
         };
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .bg(rgb(BG))
-            .rounded(px(10.))
-            .overflow_hidden()
-            .when(self.frame.is_none(), |s| {
-                s.child(row().absolute().inset_0().justify_center().child(text(
-                    "等待首帧…",
-                    14.,
-                    SOFT,
-                )))
-            })
-            .when_some(self.frame.clone(), |s, f| {
-                s.child(
-                    img(f)
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .rounded(px(10.))
-                        .object_fit(ObjectFit::Contain),
-                )
-            })
-            .child(
-                row()
-                    .absolute()
-                    .left(px(13.))
-                    .top(px(13.))
-                    .rounded(px(9.))
-                    .bg(rgba(0x101112da))
-                    .p(px(9.))
-                    .gap(px(8.))
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(RED)))
-                    .child(bold(caption, 13., WHITE))
-                    .child(text(
-                        format!("{codec}   {rate} {} FPS", c.live.fps),
-                        11.,
-                        LIGHT,
-                    )),
-            )
-            .child(
-                button("expand")
-                    .absolute()
-                    .right(px(12.))
-                    .bottom(px(12.))
-                    .size(px(38.))
-                    .bg(rgba(0x101112db))
-                    .child(icon(
-                        if c.expanded { "minimize" } else { "maximize" },
-                        19.,
-                        WHITE,
-                    ))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if let Some(c) = &mut s.call {
-                            c.expanded = !c.expanded;
-                            c.send(Command::Expand(c.expanded));
-                            cx.notify();
-                        }
-                    })),
-            )
+        share::screen(
+            self.frame.clone(),
+            c.expanded,
+            caption,
+            Some(format!("{codec}   {rate} {} FPS", c.live.fps)),
+            cx.listener(|s, _, _, cx| {
+                if let Some(c) = &mut s.call {
+                    c.expanded = !c.expanded;
+                    c.send(Command::Expand(c.expanded));
+                    cx.notify();
+                }
+            }),
+        )
     }
     fn volume_button(&self, c: &Call, input: bool, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let (i, id, action, label, glyph, hint, off) = if input {
@@ -669,14 +597,7 @@ impl Desk {
                                 12.,
                                 if value == 0 { RED } else { color },
                             ))
-                            .child(
-                                Slider::new(slider)
-                                    .vertical()
-                                    .flex_none()
-                                    .bg(rgb(color))
-                                    .text_color(rgb(WHITE))
-                                    .accessibility_label(label),
-                            ),
+                            .child(slider_control(slider, label, color).vertical().flex_none()),
                     )
             })
             .child(
@@ -700,7 +621,7 @@ impl Desk {
         let share = live.sharing;
         let n = live.people.len();
         let elapsed = c.started.elapsed().as_secs();
-        let mut area = col().flex_1().min_w_0().h_full();
+        let mut area = fill_col().h_full();
         if !c.expanded {
             area = area.child(
                 section()
@@ -728,7 +649,7 @@ impl Desk {
                     .when(c.server != 0 && self.data.can(perm::INVITE), |r| {
                         r.child(
                             tool("call-invite", "user-plus", "邀请成员")
-                                .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Invite, w, cx))),
+                                .on_click(open_dialog(Dialog::Invite, cx)),
                         )
                     })
                     .when(
@@ -738,11 +659,8 @@ impl Desk {
                         |r| {
                             let channel = c.channel;
                             r.child(
-                                tool("call-permissions", "shield", "管理频道通话权限").on_click(
-                                    cx.listener(move |s, _, w, cx| {
-                                        s.open(Dialog::EditChannel(channel), w, cx)
-                                    }),
-                                ),
+                                tool("call-permissions", "shield", "管理频道通话权限")
+                                    .on_click(open_dialog(Dialog::EditChannel(channel), cx)),
                             )
                         },
                     )
@@ -757,10 +675,7 @@ impl Desk {
                                         .right(px(-9.)),
                                 )
                             })
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.show_chat = !s.show_chat;
-                                cx.notify();
-                            })),
+                            .on_click(redraw_after(cx, |s, _, _| s.show_chat = !s.show_chat)),
                     ),
             );
         }
@@ -793,9 +708,10 @@ impl Desk {
                             .justify_center()
                             .gap(px(10.))
                             .child(text("等待朋友加入", 14., SOFT))
-                            .child(chip("send-invite", "user-plus", "邀请成员").on_click(
-                                cx.listener(|s, _, w, cx| s.open(Dialog::Invite, w, cx)),
-                            )),
+                            .child(
+                                chip("send-invite", "user-plus", "邀请成员")
+                                    .on_click(open_dialog(Dialog::Invite, cx)),
+                            ),
                     );
                 }
             }
@@ -836,9 +752,8 @@ impl Desk {
                     })
                     .when(share && cfg!(windows), |r| {
                         r.child(
-                            tool("live-quality", "screen-share", "调整共享画质").on_click(
-                                cx.listener(|s, _, w, cx| s.open(Dialog::Sharing, w, cx)),
-                            ),
+                            tool("live-quality", "screen-share", "调整共享画质")
+                                .on_click(open_dialog(Dialog::Sharing, cx)),
                         )
                     })
                     .when(c.expanded || !self.show_chat || width >= 1210., |r| {
@@ -849,7 +764,7 @@ impl Desk {
                             .size(px(45.))
                             .rounded(px(10.))
                             .bg(rgb(BUTTON))
-                            .on_click(cx.listener(|s, _, w, cx| s.open(Dialog::Sound, w, cx))),
+                            .on_click(open_dialog(Dialog::Sound, cx)),
                     );
         }
         area.child(stage)

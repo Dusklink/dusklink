@@ -12,18 +12,16 @@ pub(super) struct Updates {
 }
 impl Updates {
     pub(super) fn reset_source(&mut self) {
-        self.generation += 1;
-        self.busy = false;
-        self.ready = false;
-        self.last = None;
-        self.release = None;
-        self.status = "从当前 Dusklink 服务器获取正式版".into();
+        *self = Self::for_source(self.generation + 1, self.auto);
     }
     pub(super) fn new() -> Self {
         update::cleanup();
+        Self::for_source(0, settings::automatic_updates(update::installed()))
+    }
+    fn for_source(generation: u64, auto: bool) -> Self {
         Self {
-            generation: 0,
-            auto: settings::automatic_updates(update::installed()),
+            generation,
+            auto,
             busy: false,
             last: None,
             release: None,
@@ -46,86 +44,75 @@ impl Desk {
             self.check_update(cx);
         }
     }
+    fn run_update<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Client) -> Result<T, String> + Send + 'static,
+        success: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.updates.busy = true;
+        let client = self.client.clone();
+        let generation = self.updates.generation;
+        background(
+            cx,
+            move || work(&client),
+            move |s, result, cx| {
+                if s.updates.generation != generation {
+                    return;
+                }
+                s.updates.busy = false;
+                match result {
+                    Ok(v) => success(s, v, cx),
+                    Err(e) => {
+                        s.updates.ready = false;
+                        s.updates.release = None;
+                        s.updates.status = e;
+                    }
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
     fn check_update(&mut self, cx: &mut Context<Self>) {
         if self.updates.busy {
             return;
         }
         self.updates.last = Some(Instant::now());
-        self.updates.busy = true;
         self.updates.ready = false;
         self.updates.release = None;
         self.updates.status = "正在从服务器检查更新…".into();
-        let client = self.client.clone();
-        let generation = self.updates.generation;
-        let task = cx
-            .background_executor()
-            .spawn(async move { update::check(&client) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
-                if s.updates.generation != generation {
-                    return;
+        self.run_update(cx, update::check, |s, release, cx| {
+            if let Some(r) = release {
+                s.updates.status = format!("发现新版本 {}", r.version);
+                s.updates.release = Some(r);
+                if s.updates.auto {
+                    s.download_update(cx);
                 }
-                s.updates.busy = false;
-                match result {
-                    Ok(Some(r)) => {
-                        s.updates.status = format!("发现新版本 {}", r.version);
-                        s.updates.release = Some(r);
-                        if s.updates.auto {
-                            s.download_update(cx);
-                        }
-                    }
-                    Ok(None) => s.updates.status = "没有可用的新版本".into(),
-                    Err(e) => {
-                        s.updates.release = None;
-                        s.updates.status = e;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            } else {
+                s.updates.status = "没有可用的新版本".into();
+            }
+        });
     }
     fn download_update(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.updates.release.clone() else {
             return;
         };
-        self.updates.busy = true;
         self.updates.status = format!("正在从服务器下载并校验 {}…", r.version);
-        let client = self.client.clone();
-        let generation = self.updates.generation;
-        let task = cx
-            .background_executor()
-            .spawn(async move { update::download(&client, &r) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
-                if s.updates.generation != generation {
-                    return;
+        self.run_update(
+            cx,
+            move |client| update::download(client, &r),
+            |s, (), _| {
+                s.updates.ready = true;
+                s.updates.status = if cfg!(target_os = "macos") {
+                    "校验通过，打开磁盘映像后将 Dusklink 拖到原位置替换"
+                } else {
+                    "校验通过，退出后安装"
                 }
-                s.updates.busy = false;
-                s.updates.ready = result.is_ok();
-                match result {
-                    Ok(()) => {
-                        s.updates.status = if cfg!(target_os = "macos") {
-                            "校验通过，打开磁盘映像后将 Dusklink 拖到原位置替换"
-                        } else {
-                            "校验通过，退出后安装"
-                        }
-                        .into();
-                        s.notify("新版已就绪，打开设置即可安装");
-                    }
-                    Err(e) => {
-                        s.updates.release = None;
-                        s.updates.status = e;
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+                .into();
+                s.notify("新版已就绪，打开设置即可安装");
+            },
+        );
     }
     fn update_action(&mut self, cx: &mut Context<Self>) {
         if self.updates.busy {
@@ -167,22 +154,11 @@ impl Desk {
         } else {
             "检查更新".into()
         };
-        col()
-            .gap(px(6.))
+        spaced_col(6.)
             .child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        chip(
-                            "auto-update",
-                            if state.auto { "check" } else { "minus" },
-                            if state.auto {
-                                "自动下载 · 开"
-                            } else {
-                                "自动下载 · 关"
-                            },
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| {
+                spaced_row(8.)
+                    .child(toggle_chip("auto-update", "自动下载", state.auto).on_click(
+                        redraw_after(cx, |s, _, cx| {
                             let on = !s.updates.auto;
                             if settings::save_updates(on).is_ok() {
                                 s.updates.auto = on;
@@ -192,9 +168,8 @@ impl Desk {
                             } else {
                                 s.updates.status = "保存更新偏好失败".into();
                             }
-                            cx.notify();
-                        })),
-                    )
+                        }),
+                    ))
                     .child(fill())
                     .child(
                         chip("get-update", "refresh-cw", &label)

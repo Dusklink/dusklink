@@ -130,23 +130,14 @@ mod tests {
 
     #[test]
     fn resume_validates_the_session_and_discards_a_revoked_token() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = Client {
-            addr: listener.local_addr().unwrap().to_string(),
-            ..Default::default()
-        };
+        let (listener, base, server) = crate::fixtures::server(false);
         assert!(load(&base.addr).is_none());
-        let server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
         let worker = std::thread::spawn(move || {
             for socket in listener.incoming().take(4) {
                 server.accept(socket.unwrap());
             }
         });
-        let account = base
-            .rpc(json!({"op":"register", "name":"SessionTest", "password":"test-password"}))
-            .unwrap();
-        let mut signed_in = base.clone();
-        signed_in.token = account["token"].as_str().unwrap().to_owned();
+        let (signed_in, account) = crate::fixtures::register(&base, "SessionTest");
         save(&signed_in, &account).unwrap();
         let restored = resume(&base);
         let logout = signed_in.rpc(json!({"op":"logout"}));

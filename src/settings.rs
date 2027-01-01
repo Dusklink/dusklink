@@ -27,13 +27,27 @@ pub fn connection_address(input: &str) -> String {
 
 fn profile() -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
-    return env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Library/Application Support/Dusklink"))
-        .ok_or(io::ErrorKind::NotFound.into());
+    let (base, folder) = ("HOME", "Library/Application Support/Dusklink");
     #[cfg(not(target_os = "macos"))]
-    env::var_os("APPDATA")
-        .map(|base| PathBuf::from(base).join("Dusklink"))
+    let (base, folder) = ("APPDATA", "Dusklink");
+    env::var_os(base)
+        .map(|base| PathBuf::from(base).join(folder))
         .ok_or(io::ErrorKind::NotFound.into())
+}
+
+fn read_setting(name: &str) -> io::Result<String> {
+    fs::read_to_string(profile()?.join(name))
+}
+
+fn load_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> {
+    save_at(path, &serde_json::to_string_pretty(value)?)
 }
 
 // Call sites supply only operation names, error categories and elapsed times.
@@ -72,12 +86,7 @@ pub fn load() -> (String, bool) {
     if FIXED {
         return (PRESET.trim().into(), false);
     }
-    choose(
-        profile()
-            .and_then(|p| fs::read_to_string(p.join("server.txt")))
-            .ok(),
-        PRESET,
-    )
+    choose(read_setting("server.txt").ok(), PRESET)
 }
 fn save_at(path: &Path, addr: &str) -> io::Result<()> {
     fs::create_dir_all(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
@@ -86,8 +95,7 @@ fn save_at(path: &Path, addr: &str) -> io::Result<()> {
     fs::rename(temp, path)
 }
 pub fn automatic_updates(default: bool) -> bool {
-    profile()
-        .and_then(|p| fs::read_to_string(p.join("updates.txt")))
+    read_setting("updates.txt")
         .map(|s| s.trim() == "on")
         .unwrap_or(default)
 }
@@ -111,22 +119,12 @@ pub enum CloseAction {
 impl CloseAction {
     pub fn load() -> Self {
         profile()
-            .map(|root| Self::load_at(&root.join("close.json")))
-            .unwrap_or_default()
-    }
-
-    fn load_at(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|data| serde_json::from_str(&data).ok())
+            .map(|root| load_json(&root.join("close.json")))
             .unwrap_or_default()
     }
 
     pub fn save(self) -> io::Result<()> {
-        save_at(
-            &profile()?.join("close.json"),
-            &serde_json::to_string(&self)?,
-        )
+        save_json(&profile()?.join("close.json"), &self)
     }
 }
 
@@ -153,10 +151,7 @@ impl Voice {
         root.join(format!("voice/{server:x}/{user}.json"))
     }
     fn load_at(path: &Path) -> Self {
-        let mut v: Self = fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut v: Self = load_json(path);
         v.peers.retain(|&id, level| {
             *level = (*level).min(200);
             id > 0 && *level != 100
@@ -169,26 +164,19 @@ impl Voice {
             .unwrap_or_default()
     }
     pub fn save(&self, addr: &str, user: i64) -> io::Result<()> {
-        save_at(
-            &Self::path(&profile()?, addr, user),
-            &serde_json::to_string_pretty(self)?,
-        )
+        save_json(&Self::path(&profile()?, addr, user), self)
     }
 }
 
 pub fn load_keys() -> crate::keys::Bindings {
     profile()
-        .and_then(|root| fs::read_to_string(root.join("keys.json")))
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .map(|root| load_json(&root.join("keys.json")))
         .filter(crate::keys::Bindings::valid)
         .unwrap_or_default()
 }
 pub fn save_keys(keys: &crate::keys::Bindings) -> io::Result<()> {
-    save_at(
-        &profile()?.join("keys.json"),
-        &serde_json::to_string_pretty(keys)?,
-    )
+    save_json(&profile()?.join("keys.json"), keys)
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -244,16 +232,12 @@ impl Sound {
         sound
     }
     pub fn load() -> Self {
-        profile()
-            .and_then(|p| fs::read_to_string(p.join("audio.json")))
+        read_setting("audio.json")
             .map(|s| Self::parse(&s))
             .unwrap_or_default()
     }
     pub fn save(&self) -> io::Result<()> {
-        save_at(
-            &profile()?.join("audio.json"),
-            &serde_json::to_string_pretty(self)?,
-        )
+        save_json(&profile()?.join("audio.json"), self)
     }
 }
 
@@ -309,13 +293,13 @@ mod tests {
         } else {
             CloseAction::Ask
         };
-        assert_eq!(CloseAction::load_at(&path), default);
+        assert_eq!(load_json::<CloseAction>(&path), default);
         for action in [CloseAction::Tray, CloseAction::Exit, CloseAction::Ask] {
-            save_at(&path, &serde_json::to_string(&action).unwrap()).unwrap();
-            assert_eq!(CloseAction::load_at(&path), action);
+            save_json(&path, &action).unwrap();
+            assert_eq!(load_json::<CloseAction>(&path), action);
         }
         save_at(&path, r#""unknown""#).unwrap();
-        assert_eq!(CloseAction::load_at(&path), default);
+        assert_eq!(load_json::<CloseAction>(&path), default);
     }
 
     #[test]

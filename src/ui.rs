@@ -36,8 +36,76 @@ fn row() -> Div {
 fn col() -> Div {
     div().flex().flex_col()
 }
+fn spaced_row(gap: f32) -> Div {
+    row().gap(px(gap))
+}
+fn spaced_col(gap: f32) -> Div {
+    col().gap(px(gap))
+}
 fn fill() -> Div {
     div().flex_1().min_w_0()
+}
+fn fill_col() -> Div {
+    col().flex_1().min_w_0()
+}
+fn scroll_list(tag: &'static str) -> Stateful<Div> {
+    col().id(tag).flex_1().min_h_0().overflow_y_scroll()
+}
+fn tip(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let label = label.into();
+    move |w, cx| component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+}
+pub(super) fn clear(input: &Entity<InputState>, win: &mut Window, cx: &mut App) {
+    input.update(cx, |s, cx| s.set_value("", win, cx));
+}
+pub(super) fn focus(input: &Entity<InputState>, win: &mut Window, cx: &mut App) {
+    input.update(cx, |s, cx| s.focus(win, cx));
+}
+
+/// Redraw after a click that changes local view state.
+fn redraw_after<T: 'static>(
+    cx: &Context<T>,
+    change: impl Fn(&mut T, &mut Window, &mut Context<T>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |s, _, win, cx| {
+        change(s, win, cx);
+        cx.notify();
+    })
+}
+
+/// Run blocking work off the UI thread and deliver the result if the view still exists.
+fn background<T: 'static, R: Send + 'static>(
+    cx: &mut Context<T>,
+    work: impl FnOnce() -> R + Send + 'static,
+    finish: impl FnOnce(&mut T, R, &mut Context<T>) + 'static,
+) {
+    let task = cx.background_executor().spawn(async move { work() });
+    cx.spawn(async move |weak, cx| {
+        let result = task.await;
+        let _ = weak.update(cx, |s, cx| finish(s, result, cx));
+    })
+    .detach();
+}
+
+/// Each tick returns the delay in milliseconds until the next one.
+pub(super) fn poll_window<T: 'static>(
+    win: &mut Window,
+    cx: &mut Context<T>,
+    mut interval: u64,
+    tick: fn(&mut T, &mut Window, &mut Context<T>) -> u64,
+) {
+    let executor = cx.background_executor().clone();
+    cx.spawn_in(win, async move |weak, cx| {
+        loop {
+            executor.timer(Duration::from_millis(interval)).await;
+            let Ok(Ok(next)) = cx.update(|win, app| weak.update(app, |s, cx| tick(s, win, cx)))
+            else {
+                break;
+            };
+            interval = next;
+        }
+    })
+    .detach();
 }
 fn text(s: impl Into<SharedString>, size: f32, color: u32) -> Div {
     div()
@@ -117,11 +185,55 @@ fn badge(label: impl Into<SharedString>, fg: u32, bg: u32) -> Div {
         .bg(rgb(bg))
         .child(bold(label, 11., fg))
 }
+fn modal_layer(shade: u32) -> Div {
+    col()
+        .absolute()
+        .inset_0()
+        .bg(rgba(shade))
+        .items_center()
+        .justify_center()
+        .occlude()
+}
+
+fn emoji_picker<T: 'static>(
+    cx: &Context<T>,
+    compact: bool,
+    select: fn(&mut T, &'static str, &mut Window, &mut Context<T>),
+) -> Div {
+    let symbols = [
+        "👍", "❤️", "😂", "🎉", "🔥", "👏", "🥰", "👋", "😎", "🎮", "🎧", "✨", "🍿", "😉", "🤝",
+        "🚀",
+    ];
+    let (layout, count, size, font) = if compact {
+        (row().justify_between(), 8, 42., 24.)
+    } else {
+        (spaced_row(6.).flex_wrap(), symbols.len(), 43., 23.)
+    };
+    layout.children(
+        symbols
+            .into_iter()
+            .take(count)
+            .enumerate()
+            .map(|(i, symbol)| {
+                button(("reaction", i))
+                    .size(px(size))
+                    .child(text(symbol, font, WHITE))
+                    .on_click(redraw_after(cx, move |s, w, cx| select(s, symbol, w, cx)))
+            }),
+    )
+}
 fn bars(color: u32) -> Div {
-    row().gap(px(2.)).children(
+    spaced_row(2.).children(
         [7., 15., 21., 12., 6.].map(|h| div().bg(rgb(color)).w(px(3.)).h(px(h)).rounded_full()),
     )
 }
+const DEMO_CHANNELS: [(&str, &str); 4] = [
+    ("深夜放映室", "clapperboard"),
+    ("游戏开黑", "gamepad-2"),
+    ("音乐小屋", "music"),
+    ("休闲闲聊", "coffee"),
+];
+const ROOM_LABEL: &str = "语音房间";
 impl ClassicRoom {
     fn avatar(&self, i: usize, d: f32) -> impl IntoElement + use<> {
         img(self.avatars[i % self.avatars.len()].clone())
@@ -129,46 +241,39 @@ impl ClassicRoom {
             .rounded_full()
             .flex_shrink_0()
     }
-    fn talking(&self, i: usize) -> bool {
-        self.members
-            .get(&i)
-            .is_some_and(|m| m.mic && (m.last_spoke.is_some() || self.room.is_none() && i == 0))
+    fn talking(&self, i: usize, member: &Member) -> bool {
+        member.mic && (member.last_spoke.is_some() || self.room.is_none() && i == 0)
     }
-    fn status_icon(&self, i: usize) -> AnyElement {
-        if self.talking(i) {
-            return icon("audio-lines", 18., MINT).into_any_element();
+    fn status_icon(talking: bool, mic: bool) -> Icon {
+        if talking {
+            icon("audio-lines", 18., MINT)
+        } else if mic {
+            icon("mic", 15., LIGHT)
+        } else {
+            icon("mic-off", 15., SOFT)
         }
-        let on = self.members.get(&i).is_some_and(|m| m.mic);
-        icon(
-            if on { "mic" } else { "mic-off" },
-            15.,
-            if on { LIGHT } else { SOFT },
-        )
-        .into_any_element()
     }
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let mut list = col().px(px(13.)).gap(px(6.)).pt(px(20.));
-        if self.room.is_none() {
+        let room = self.room.is_some();
+        let mut list = scroll_list("room-members")
+            .px(px(13.))
+            .gap(px(6.))
+            .pt(px(20.));
+        let channels: &[_] = if room {
+            list = list.child(bold("当前房间", 13., SOFT).ml(px(9.)).mb(px(10.)));
+            &[(ROOM_LABEL, "radio")]
+        } else {
             list = list.child(
                 row()
                     .px(px(10.))
                     .mb(px(10.))
                     .child(bold("语音频道", 13., SOFT)),
             );
-        } else {
-            list = list.child(bold("当前房间", 13., SOFT).ml(px(9.)).mb(px(10.)));
-        }
-        for (i, name) in CHANNELS.iter().enumerate() {
-            if self.room.is_some() && i > 0 {
-                break;
-            }
-            let selected = self.joined && (self.room.is_some() || self.channel == i);
+            &DEMO_CHANNELS
+        };
+        for (i, &(label, glyph)) in channels.iter().enumerate() {
+            let selected = room || self.channel == i;
             let fg = if selected { MINT } else { LIGHT };
-            let label = if self.room.is_some() {
-                "语音房间"
-            } else {
-                *name
-            };
             list = list.child(
                 button(("channel", i))
                     .w_full()
@@ -177,23 +282,14 @@ impl ClassicRoom {
                     .justify_start()
                     .gap(px(11.))
                     .when(selected, |s| s.bg(rgb(SELECTED)))
-                    .child(icon(
-                        if self.room.is_some() {
-                            "radio"
-                        } else {
-                            ["clapperboard", "gamepad-2", "music", "coffee"][i]
-                        },
-                        18.,
-                        fg,
-                    ))
+                    .child(icon(glyph, 18., fg))
                     .child(bold(label, 14., fg))
                     .child(fill())
                     .when(selected, |s| s.child(icon("volume-2", 16., MINT)))
                     .on_click(cx.listener(move |s, _, win, cx| {
                         if s.room.is_none() && !selected {
-                            s.clear_frame(win);
-                            s.demo(i);
-                            s.input.update(cx, |v, cx| v.set_value("", win, cx));
+                            s.demo(i, win);
+                            clear(&s.input, win, cx);
                             cx.notify();
                         }
                     })),
@@ -205,31 +301,28 @@ impl ClassicRoom {
                     .pr(px(11.))
                     .my(px(5.))
                     .gap(px(13.));
-                for &j in self.members.keys() {
+                for (&j, member) in &self.members {
+                    let talking = self.talking(j, member);
+                    let color = if talking { MINT } else { LIGHT };
                     people = people.child(
-                        row()
-                            .gap(px(9.))
+                        spaced_row(9.)
                             .child(self.avatar(j, 25.))
-                            .child(
-                                text(
-                                    self.name(j),
-                                    13.,
-                                    if self.talking(j) { MINT } else { LIGHT },
-                                )
-                                .truncate()
-                                .flex_1(),
-                            )
+                            .child(text(member.name.clone(), 13., color).truncate().flex_1())
                             .when(j == self.me, |r| r.child(text("我", 11., SOFT)))
                             .when(self.source_id() == Some(j), |r| {
                                 r.child(icon("monitor-up", 15., MINT))
                             })
-                            .child(self.status_icon(j)),
+                            .child(Self::status_icon(talking, member.mic)),
                     );
                 }
                 list = list.child(people);
             }
         }
-        let me = if self.joined { self.me } else { 2 };
+        let mic = if self.audio.mic_enabled() {
+            "mic"
+        } else {
+            "mic-off"
+        };
         col()
             .w(px(222.))
             .h_full()
@@ -243,15 +336,9 @@ impl ClassicRoom {
                     .child(app_icon().size(px(26.)))
                     .child(bold("Dusklink", 21., WHITE)),
             )
+            .child(list)
             .child(
-                list.id("room-members")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll(),
-            )
-            .child(
-                col()
-                    .gap(px(10.))
+                spaced_col(10.)
                     .px(px(17.))
                     .pb(px(20.))
                     .when(self.room.is_none(), |s| {
@@ -261,15 +348,11 @@ impl ClassicRoom {
                                 .bg(rgb(BUTTON))
                                 .child(icon("radio", 18., MINT))
                                 .child(bold("返回房间大厅", 13., WHITE))
-                                .on_click(cx.listener(|s, _, win, cx| {
-                                    s.clear_frame(win);
-                                    s.reset();
-                                    cx.notify();
-                                })),
+                                .on_click(redraw_after(cx, |s, win, _| s.reset(win))),
                         )
                     })
                     .when(self.room.is_some(), |s| {
-                        s.child(row().gap(px(8.)).child(icon("signal", 18., MINT)).child(
+                        s.child(spaced_row(8.).child(icon("signal", 18., MINT)).child(
                             text(self.endpoint.clone().unwrap_or_default(), 13., MINT).truncate(),
                         ))
                     }),
@@ -279,49 +362,23 @@ impl ClassicRoom {
                     .h(px(80.))
                     .gap(px(11.))
                     .px(px(19.))
-                    .child(self.avatar(me, 38.))
+                    .child(self.avatar(self.me, 38.))
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
+                        fill_col()
                             .gap(px(2.))
-                            .child(bold(self.name(me), 14., WHITE).truncate())
+                            .child(bold(self.name(self.me), 14., WHITE).truncate())
                             .child(
-                                row()
-                                    .gap(px(6.))
-                                    .child(
-                                        div().rounded_full().size(px(7.)).bg(rgb(if self.joined {
-                                            MINT
-                                        } else {
-                                            SOFT
-                                        })),
-                                    )
-                                    .child(text(
-                                        if self.joined { "在线" } else { "已离开" },
-                                        12.,
-                                        SOFT,
-                                    )),
+                                spaced_row(6.)
+                                    .child(div().rounded_full().size(px(7.)).bg(rgb(MINT)))
+                                    .child(text("在线", 12., SOFT)),
                             ),
                     )
-                    .when(self.joined, |r| {
-                        r.child(
-                            button("profile-mic")
-                                .size(px(31.))
-                                .child(icon(
-                                    if self.audio.mic_enabled() {
-                                        "mic"
-                                    } else {
-                                        "mic-off"
-                                    },
-                                    18.,
-                                    LIGHT,
-                                ))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.mic_action();
-                                    cx.notify();
-                                })),
-                        )
-                    }),
+                    .child(
+                        button("profile-mic")
+                            .size(px(31.))
+                            .child(icon(mic, 18., LIGHT))
+                            .on_click(redraw_after(cx, |s, _, _| s.mic_action())),
+                    ),
             )
     }
     fn source_id(&self) -> Option<usize> {
@@ -332,7 +389,11 @@ impl ClassicRoom {
         }
     }
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let n = self.members.len();
+        let (title, glyph, label) = if self.room.is_some() {
+            (ROOM_LABEL, "user-round-plus", "邀请")
+        } else {
+            (DEMO_CHANNELS[self.channel].0, "arrow-left", "返回大厅")
+        };
         let minutes = self.seconds / 60;
         let elapsed = format!(
             "{:02}:{:02}:{:02}",
@@ -347,17 +408,9 @@ impl ClassicRoom {
             .px(px(23.))
             .gap(px(11.))
             .child(icon("volume-2", 22., MINT))
-            .child(bold(
-                if self.room.is_some() {
-                    "语音房间"
-                } else {
-                    CHANNELS[self.channel]
-                },
-                18.,
-                WHITE,
-            ))
+            .child(bold(title, 18., WHITE))
             .child(icon("users", 16., SOFT).ml(px(10.)))
-            .child(text(format!("{n}"), 14., LIGHT))
+            .child(text(self.members.len().to_string(), 14., LIGHT))
             .child(text(elapsed, 13., SOFT).ml(px(5.)))
             .child(fill())
             .child(
@@ -365,32 +418,14 @@ impl ClassicRoom {
                     .h(px(34.))
                     .px(px(13.))
                     .bg(rgb(BUTTON))
-                    .child(icon(
-                        if self.room.is_some() {
-                            "user-round-plus"
-                        } else {
-                            "arrow-left"
-                        },
-                        16.,
-                        WHITE,
-                    ))
-                    .child(bold(
-                        if self.room.is_some() {
-                            "邀请"
-                        } else {
-                            "返回大厅"
-                        },
-                        13.,
-                        WHITE,
-                    ))
-                    .on_click(cx.listener(|s, _, win, cx| {
+                    .child(icon(glyph, 16., WHITE))
+                    .child(bold(label, 13., WHITE))
+                    .on_click(redraw_after(cx, |s, win, _| {
                         if s.room.is_some() {
                             s.popup = Some(Popup::Invite);
                         } else {
-                            s.clear_frame(win);
-                            s.reset();
+                            s.reset(win);
                         }
-                        cx.notify();
                     })),
             )
             .when(!self.chat, |r| {
@@ -402,11 +437,7 @@ impl ClassicRoom {
                         .when(self.unread > 0, |r| {
                             r.child(badge(self.unread.to_string(), BG, MINT))
                         })
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.chat = true;
-                            s.unread = 0;
-                            cx.notify();
-                        })),
+                        .on_click(redraw_after(cx, |s, _, _| s.open_chat())),
                 )
             })
     }
@@ -429,64 +460,18 @@ impl ClassicRoom {
                 cx,
             );
         }
-        let frame = self.frame.as_ref().map(|f| f.1.clone());
         let label = if self.capture.is_some() && self.room.is_none() {
             "本机预览".into()
         } else {
             format!("{} 的屏幕", self.name(source))
         };
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .rounded(px(10.))
-            .overflow_hidden()
-            .bg(rgb(BG))
-            .when_some(frame, |s, f| {
-                s.child(
-                    img(f)
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .rounded(px(10.))
-                        .object_fit(ObjectFit::Contain),
-                )
-            })
-            .child(
-                row()
-                    .absolute()
-                    .left(px(16.))
-                    .top(px(16.))
-                    .bg(rgba(0x101117d9))
-                    .rounded(px(8.))
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .h(px(33.))
-                    .child(div().size(px(7.)).bg(rgb(0xff616c)).rounded_full())
-                    .child(bold(label, 13., WHITE)),
-            )
-            .child(
-                button("expand")
-                    .absolute()
-                    .right(px(15.))
-                    .bottom(px(15.))
-                    .size(px(36.))
-                    .bg(rgba(0x0b0d13c9))
-                    .child(icon(
-                        if self.expanded {
-                            "minimize"
-                        } else {
-                            "maximize"
-                        },
-                        19.,
-                        WHITE,
-                    ))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.expanded = !s.expanded;
-                        cx.notify();
-                    })),
-            )
+        share::screen(
+            self.frame.clone(),
+            self.expanded,
+            label,
+            None,
+            redraw_after(cx, |s, _, _| s.expanded = !s.expanded),
+        )
     }
     fn tiles(&self, small: bool) -> Stateful<Div> {
         let mut tiles = row()
@@ -496,7 +481,7 @@ impl ClassicRoom {
             .id("classic-tiles")
             .overflow_x_scroll();
         for (&i, m) in &self.members {
-            let active = self.talking(i);
+            let active = self.talking(i, m);
             let name = if i == self.me {
                 format!("{} (我)", m.name)
             } else {
@@ -519,20 +504,13 @@ impl ClassicRoom {
                     .gap(px(9.))
                     .child(self.avatar(i, if small { 50. } else { 62. }))
                     .child(
-                        row()
-                            .gap(px(7.))
+                        spaced_row(7.)
                             .max_w_full()
                             .px(px(7.))
                             .child(bold(name, 13., if active { MINT } else { WHITE }).truncate())
-                            .child(self.status_icon(i)),
+                            .child(Self::status_icon(active, m.mic)),
                     )
-                    .when(self.source_id() == Some(i), |s| {
-                        s.child(div().absolute().top(px(9.)).left(px(10.)).child(icon(
-                            "monitor-up",
-                            16.,
-                            MINT,
-                        )))
-                    }),
+                    .when(self.source_id() == Some(i), |s| s.child(share::indicator())),
             );
         }
         tiles
@@ -552,48 +530,28 @@ impl ClassicRoom {
             .gap(px(12.))
             .h(px(84.))
             .flex_shrink_0();
-        for (id, label, glyph) in [
-            (
-                "mic",
-                if muted { "取消静音" } else { "静音" },
-                if muted { "mic-off" } else { "mic" },
-            ),
-            (
-                "sound",
-                if self.deaf {
-                    "恢复声音"
-                } else {
-                    "关闭房间声音"
-                },
-                if self.deaf {
-                    "headphone-off"
-                } else {
-                    "headphones"
-                },
-            ),
-            (
-                "share",
-                if sharing {
-                    "停止共享"
-                } else {
-                    "共享屏幕"
-                },
-                if sharing {
-                    "screen-share-off"
-                } else {
-                    "screen-share"
-                },
-            ),
-            ("emoji", "表情", "face-slightly-smiling"),
-            ("exit", "离开", "phone-off"),
+        let normal = (BUTTON, WHITE);
+        let disabled = (DANGER, RED);
+        let stop = (STOP, WHITE);
+        for (id, label, glyph, (bg, fg)) in [
+            if muted {
+                ("mic", "取消静音", "mic-off", disabled)
+            } else {
+                ("mic", "静音", "mic", normal)
+            },
+            if self.deaf {
+                ("sound", "恢复声音", "headphone-off", disabled)
+            } else {
+                ("sound", "关闭房间声音", "headphones", normal)
+            },
+            if sharing {
+                ("share", "停止共享", "screen-share-off", stop)
+            } else {
+                ("share", "共享屏幕", "screen-share", (PRIMARY, ON_PRIMARY))
+            },
+            ("emoji", "表情", "face-slightly-smiling", normal),
+            ("exit", "离开", "phone-off", stop),
         ] {
-            let (bg, fg) = match id {
-                "share" if !sharing => (PRIMARY, ON_PRIMARY),
-                "share" | "exit" => (STOP, WHITE),
-                "mic" if muted => (DANGER, RED),
-                "sound" if self.deaf => (DANGER, RED),
-                _ => (BUTTON, WHITE),
-            };
             controls = controls.child(
                 button(id)
                     .h(px(46.))
@@ -604,48 +562,45 @@ impl ClassicRoom {
                     .when(id == "share" || id == "exit", |r| {
                         r.child(bold(label, 14., fg))
                     })
-                    .tooltip(move |win, cx| component::tooltip::Tooltip::new(label).build(win, cx))
-                    .on_click(cx.listener(move |s, _, win, cx| {
-                        match id {
-                            "mic" => s.mic_action(),
-                            "sound" => {
-                                if s.deaf {
-                                    s.open_speakers();
-                                    if !s.deaf {
-                                        s.note("已恢复声音");
-                                    }
-                                } else {
-                                    s.deaf = true;
-                                    let _ = s.audio.output(false);
-                                    s.note("已关闭房间声音");
+                    .tooltip(tip(label))
+                    .on_click(redraw_after(cx, move |s, win, _| match id {
+                        "mic" => s.mic_action(),
+                        "sound" => {
+                            if s.deaf {
+                                s.open_speakers();
+                                if !s.deaf {
+                                    s.note("已恢复声音");
                                 }
+                            } else {
+                                s.deaf = true;
+                                let _ = s.audio.output(false);
+                                s.note("已关闭房间声音");
                             }
-                            "share" => {
-                                if sharing {
-                                    s.stop_share(win);
-                                } else {
-                                    s.popup = Some(Popup::Share);
-                                    if ffmpeg::ready() {
-                                        s.picker.refresh();
-                                    }
-                                }
-                            }
-                            "emoji" => s.popup = Some(Popup::Emoji),
-                            _ => s.popup = Some(Popup::Leave),
                         }
-                        cx.notify();
+                        "share" => {
+                            if sharing {
+                                s.stop_share(win);
+                            } else {
+                                s.popup = Some(Popup::Share);
+                                if ffmpeg::ready() {
+                                    s.picker.refresh();
+                                }
+                            }
+                        }
+                        "emoji" => s.popup = Some(Popup::Emoji),
+                        _ => s.popup = Some(Popup::Leave),
                     })),
             );
         }
         controls.child(close::settings_button(&self.close_settings))
     }
+    fn open_chat(&mut self) {
+        self.chat = true;
+        self.unread = 0;
+    }
     fn chat_panel(&self, cx: &mut Context<Self>) -> Div {
-        let mut log = col()
-            .id("history")
+        let mut log = scroll_list("history")
             .track_scroll(&self.scroll)
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
             .gap(px(23.))
             .px(px(19.))
             .py(px(22.));
@@ -660,13 +615,10 @@ impl ClassicRoom {
                     .flex_shrink_0()
                     .child(self.avatar(msg.id, 33.))
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
+                        fill_col()
                             .gap(px(5.))
                             .child(
-                                row()
-                                    .gap(px(9.))
+                                spaced_row(9.)
                                     .child(
                                         bold(msg.name.clone(), 14., COLORS[msg.id % COLORS.len()])
                                             .truncate(),
@@ -695,10 +647,7 @@ impl ClassicRoom {
                         button("close-chat")
                             .size(px(30.))
                             .child(icon("x", 18., SOFT))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.chat = false;
-                                cx.notify();
-                            })),
+                            .on_click(redraw_after(cx, |s, _, _| s.chat = false)),
                     ),
             )
             .child(log)
@@ -715,10 +664,7 @@ impl ClassicRoom {
                             button("add-emoji")
                                 .size(px(25.))
                                 .child(icon("face-slightly-smiling", 19., LIGHT))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.popup = Some(Popup::Emoji);
-                                    cx.notify();
-                                })),
+                                .on_click(redraw_after(cx, |s, _, _| s.popup = Some(Popup::Emoji))),
                         )
                         .child(fill().child(Input::new(&self.input).appearance(false)))
                         .child(
@@ -733,23 +679,15 @@ impl ClassicRoom {
             )
     }
     fn download_component(&mut self, cx: &mut Context<Self>) {
-        if self.component.progress.is_some() || ffmpeg::ready() {
-            return;
-        }
         let client = crate::client::Client {
             addr: self.endpoint.clone().unwrap_or_default(),
             ..Default::default()
         };
-        let progress = Arc::default();
-        self.component.progress = Some(Arc::clone(&progress));
-        self.component.error = None;
-        let task = cx
-            .background_executor()
-            .spawn(async move { ffmpeg::install(&client, &progress) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
-                s.component.progress = None;
+        share::download(
+            client,
+            self,
+            |s| &mut s.component,
+            |s, result| {
                 s.component.error = result.err();
                 if ffmpeg::ready() && s.popup == Some(Popup::Share) {
                     if s.screen_source.is_some() {
@@ -758,26 +696,96 @@ impl ClassicRoom {
                         s.picker.refresh();
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            },
+            cx,
+        );
+    }
+    fn start_share(&mut self, win: &mut Window) {
+        if !ffmpeg::ready() {
+            self.popup = Some(Popup::Share);
+        } else if self.screen_source.is_some() && self.room.is_some() {
+            self.note("已有成员在共享屏幕，请等对方结束共享");
+        } else {
+            self.clear_frame(win);
+            if let Some(source) = self.picker.selected {
+                match dusklink_screen::Capture::share(source, 720, 30, 1) {
+                    Ok(capture) => self.capture = Some(capture),
+                    Err(e) => self.note(e),
+                }
+            }
+        }
     }
     fn dialog(&self, p: Popup, cx: &mut Context<Self>) -> Div {
-        let (title, description, action) = match p {
-            Popup::Invite => (
+        let card = |title: &'static str, description: &'static str| {
+            let cancel = button("cancel")
+                .size(px(30.))
+                .child(icon("x", 19., LIGHT))
+                .on_click(redraw_after(cx, |s, _, _| {
+                    s.popup = None;
+                    s.connecting = None;
+                }));
+            col()
+                .w(px(426.))
+                .p(px(24.))
+                .rounded(px(12.))
+                .bg(rgb(PANEL))
+                .gap(px(17.))
+                .child(
+                    row()
+                        .child(bold(title, 19., WHITE))
+                        .child(fill())
+                        .child(cancel),
+                )
+                .when(!description.is_empty(), |r| {
+                    r.child(text(description, 14., LIGHT))
+                })
+        };
+        let confirm =
+            |label: &'static str,
+             glyph: &str,
+             accept: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+                solid("confirm", label, glyph).on_click(redraw_after(cx, move |s, win, cx| {
+                    s.popup = None;
+                    accept(s, win, cx);
+                }))
+            };
+        let card = match p {
+            Popup::Invite => card(
                 "邀请朋友",
                 "朋友连接到同一台服务器后，在大厅粘贴邀请码即可加入。仅与信任的人分享邀请码。",
-                "复制邀请码",
-            ),
-            Popup::Share if !ffmpeg::ready() => (
+            )
+            .when_some(self.room.as_ref(), |c, r| {
+                let address = self.endpoint.clone().unwrap_or_default();
+                c.child(
+                    spaced_col(8.)
+                        .child(text(address, 13., LIGHT).truncate())
+                        .child(
+                            text(r.invite.clone(), 13., MINT)
+                                .bg(rgb(BG))
+                                .p(px(10.))
+                                .rounded(px(8.)),
+                        ),
+                )
+            })
+            .child(confirm("复制邀请码", "copy", |s, _, cx| {
+                if let Some(r) = &s.room {
+                    cx.write_to_clipboard(ClipboardItem::new_string(r.invite.clone()));
+                    s.note("邀请码已复制");
+                }
+            })),
+            Popup::Share if !ffmpeg::ready() => card(
                 "屏幕共享设置",
                 "从当前 Dusklink 服务器下载 FFmpeg 插件，安装后即可观看或发起共享。",
-                "下载组件",
+            )
+            .when_some(self.component.error.clone(), |c, e| {
+                c.child(text(e, 13., RED))
+            })
+            .child(
+                solid("classic-ffmpeg", self.component.label(), "download")
+                    .on_click(cx.listener(|s, _, _, cx| s.download_component(cx))),
             ),
             Popup::Share => {
-                if self.room.is_some() {
+                let (title, description, label) = if self.room.is_some() {
                     (
                         "选择共享内容",
                         "已安装 FFmpeg 插件的成员可观看画面，不含系统声音。",
@@ -789,10 +797,20 @@ impl ClassicRoom {
                         "仅在本机预览，不会发送给其他人。",
                         "开始预览",
                     )
-                }
+                };
+                let start = if self.picker.selected.is_some() {
+                    confirm(label, "screen-share", |s, win, _| s.start_share(win))
+                } else {
+                    solid("pending-share", label, "screen-share")
+                        .opacity(0.45)
+                        .cursor_default()
+                };
+                card(title, description)
+                    .child(self.picker.view(|s| &mut s.picker, cx))
+                    .child(start)
             }
             Popup::Mic => {
-                if self.room.is_some() {
+                let (title, description, label) = if self.room.is_some() {
                     (
                         "开启麦克风",
                         "使用系统默认麦克风，房间里的所有人都能听到你的声音。",
@@ -804,165 +822,24 @@ impl ClassicRoom {
                         "演示模式下，头像旁的音量指示会随声音变化。声音不会发送给其他人。",
                         "开始测试",
                     )
-                }
+                };
+                card(title, description).child(confirm(label, "mic", |s, _, _| s.toggle_mic()))
             }
-            Popup::Emoji => ("发送表情", "", ""),
-            Popup::Leave => (
+            Popup::Leave => card(
                 "离开房间",
                 "将停止语音和共享，清空当前聊天记录。最后一人离开后房间会关闭。",
-                "确认离开",
-            ),
-        };
-        let mut card = col()
-            .w(px(426.))
-            .p(px(24.))
-            .rounded(px(12.))
-            .bg(rgb(PANEL))
-            .gap(px(17.))
-            .child(
-                row().child(bold(title, 19., WHITE)).child(fill()).child(
-                    button("cancel")
-                        .size(px(30.))
-                        .child(icon("x", 19., LIGHT))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.popup = None;
-                            s.connecting = None;
-                            cx.notify();
-                        })),
-                ),
             )
-            .when(!description.is_empty(), |r| {
-                r.child(text(description, 14., LIGHT))
-            });
-        match p {
-            Popup::Share if !ffmpeg::ready() => {
-                card = card
-                    .when_some(self.component.error.clone(), |c, e| {
-                        c.child(text(e, 13., RED))
-                    })
-                    .child(
-                        solid("classic-ffmpeg", self.component.label(), "download").on_click(
-                            cx.listener(|s, _, _, cx| {
-                                s.download_component(cx);
-                            }),
-                        ),
-                    );
-            }
-            Popup::Emoji => {
-                let mut emojis = row().justify_between();
-                for (i, glyph) in ["👍", "❤️", "😂", "🎉", "🔥", "👏", "🥰", "👋"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    emojis = emojis.child(
-                        button(("reaction", i))
-                            .size(px(42.))
-                            .child(text(glyph, 24., WHITE))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.post(glyph.to_owned());
-                                s.popup = None;
-                                s.chat = true;
-                                s.unread = 0;
-                                cx.notify();
-                            })),
-                    );
-                }
-                card = card.child(emojis);
-            }
-            _ => {
-                if p == Popup::Share {
-                    card = card.child(self.picker.view(|s| &mut s.picker, cx));
-                    if self.picker.selected.is_none() {
-                        card = card.child(
-                            solid("pending-share", action, "screen-share")
-                                .opacity(0.45)
-                                .cursor_default(),
-                        );
-                    }
-                }
-                if p == Popup::Invite
-                    && let Some(r) = &self.room
-                {
-                    card = card.child(
-                        col()
-                            .gap(px(8.))
-                            .child(
-                                text(self.endpoint.clone().unwrap_or_default(), 13., LIGHT)
-                                    .truncate(),
-                            )
-                            .child(
-                                text(r.invite.clone(), 13., MINT)
-                                    .bg(rgb(BG))
-                                    .p(px(10.))
-                                    .rounded(px(8.)),
-                            ),
-                    );
-                }
-                if p != Popup::Share || self.picker.selected.is_some() {
-                    card = card.child(
-                        solid(
-                            "confirm",
-                            action,
-                            match p {
-                                Popup::Invite => "copy",
-                                Popup::Share => "screen-share",
-                                Popup::Mic => "mic",
-                                _ => "phone-off",
-                            },
-                        )
-                        .on_click(cx.listener(move |s, _, win, cx| {
-                            s.popup = None;
-                            match p {
-                                Popup::Invite => {
-                                    if let Some(r) = &s.room {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            r.invite.clone(),
-                                        ));
-                                        s.note("邀请码已复制");
-                                    }
-                                }
-                                Popup::Mic => s.toggle_mic(),
-                                Popup::Share => {
-                                    if !ffmpeg::ready() {
-                                        s.popup = Some(Popup::Share);
-                                        cx.notify();
-                                        return;
-                                    }
-                                    if s.screen_source.is_some() && s.room.is_some() {
-                                        s.note("已有成员在共享屏幕，请等对方结束共享");
-                                    } else {
-                                        s.clear_frame(win);
-                                        if let Some(source) = s.picker.selected {
-                                            match dusklink_screen::Capture::share(
-                                                source, 720, 30, 1,
-                                            ) {
-                                                Ok(capture) => s.capture = Some(capture),
-                                                Err(e) => s.note(e),
-                                            }
-                                        }
-                                    }
-                                }
-                                Popup::Leave => {
-                                    s.clear_frame(win);
-                                    s.reset();
-                                    s.input.update(cx, |v, cx| v.set_value("", win, cx));
-                                }
-                                _ => (),
-                            }
-                            cx.notify();
-                        })),
-                    );
-                }
-            }
-        }
-        col()
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x0000009e))
-            .items_center()
-            .justify_center()
-            .occlude()
-            .child(card)
+            .child(confirm("确认离开", "phone-off", |s, win, cx| {
+                s.reset(win);
+                clear(&s.input, win, cx);
+            })),
+            Popup::Emoji => card("发送表情", "").child(emoji_picker(cx, true, |s, glyph, _, _| {
+                s.post(glyph.to_owned());
+                s.popup = None;
+                s.open_chat();
+            })),
+        };
+        modal_layer(0x0000009e).child(card)
     }
 }
 
@@ -996,8 +873,7 @@ impl Render for ClassicRoom {
             .font_family(crate::UI_FONT)
             .child(
                 TitleBar::new().bg(rgb(0x141619)).border_0().child(
-                    row()
-                        .gap(px(10.))
+                    spaced_row(10.)
                         .pl(px(5.))
                         .child(app_icon())
                         .child(text("Dusklink  语音空间", 12., LIGHT))
@@ -1039,9 +915,18 @@ impl Render for ClassicRoom {
     }
 }
 
+pub(super) fn server_address(win: &mut Window, cx: &mut App) -> (Entity<InputState>, bool) {
+    let (saved, remembered) = settings::load();
+    let address = cx.new(|cx| {
+        InputState::new(win, cx)
+            .placeholder("例如 192.168.1.8:47830")
+            .default_value(saved)
+    });
+    (address, remembered)
+}
+
 fn field(state: &Entity<InputState>, glyph: &str, busy: bool) -> Div {
-    row()
-        .gap(px(10.))
+    spaced_row(10.)
         .px(px(14.))
         .h(px(50.))
         .w_full()
@@ -1053,11 +938,10 @@ fn field(state: &Entity<InputState>, glyph: &str, busy: bool) -> Div {
         .child(fill().child(Input::new(state).appearance(false).readonly(busy)))
 }
 fn server_field(address: &Entity<InputState>, busy: bool, hint: &'static str) -> Div {
-    let group = col().gap(px(9.)).child(bold("服务器地址", 14., WHITE));
+    let group = spaced_col(9.).child(bold("服务器地址", 14., WHITE));
     if settings::FIXED {
         group.child(
-            row()
-                .gap(px(10.))
+            spaced_row(10.)
                 .px(px(14.))
                 .h(px(50.))
                 .rounded(px(11.))
@@ -1092,17 +976,23 @@ impl ClassicRoom {
     fn entry(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.checking.is_some() || self.connecting.is_some();
         let mut form = col().w(px(372.)).gap(px(16.));
+        let heading = |label: &'static str, size| {
+            row()
+                .child(bold(label, size, WHITE))
+                .child(fill())
+                .child(close::settings_button(&self.close_settings))
+        };
+        let connect = |button: Stateful<Div>, create| {
+            button
+                .h(px(46.))
+                .when(busy, |r| r.opacity(0.5))
+                .on_click(redraw_after(cx, move |s, _, cx| s.connect(create, cx)))
+        };
         if let Some(address) = &self.endpoint {
             form = form
+                .child(heading("语音大厅", 28.))
                 .child(
-                    row()
-                        .child(bold("语音大厅", 28., WHITE))
-                        .child(fill())
-                        .child(close::settings_button(&self.close_settings)),
-                )
-                .child(
-                    row()
-                        .gap(px(9.))
+                    spaced_row(9.)
                         .mb(px(9.))
                         .child(icon("server", 17., MINT))
                         .child(text(address.clone(), 14., LIGHT).truncate().flex_1())
@@ -1111,31 +1001,21 @@ impl ClassicRoom {
                                 button("switch-server")
                                     .h(px(28.))
                                     .child(text("更换服务器", 13., MINT))
-                                    .on_click(cx.listener(|s, _, win, cx| {
+                                    .on_click(redraw_after(cx, |s, win, cx| {
                                         s.endpoint = None;
                                         s.error = None;
-                                        s.code.update(cx, |v, cx| v.set_value("", win, cx));
-                                        s.address.update(cx, |v, cx| v.focus(win, cx));
-                                        cx.notify();
+                                        clear(&s.code, win, cx);
+                                        focus(&s.address, win, cx);
                                     })),
                             )
                         }),
                 )
                 .child(
-                    col()
-                        .gap(px(8.))
+                    spaced_col(8.)
                         .child(bold("你的昵称", 14., WHITE))
                         .child(field(&self.nickname, "user", busy)),
                 )
-                .child(
-                    solid("create", "创建房间", "plus")
-                        .h(px(46.))
-                        .when(busy, |r| r.opacity(0.5))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.connect(true, cx);
-                            cx.notify();
-                        })),
-                )
+                .child(connect(solid("create", "创建房间", "plus"), true))
                 .child(
                     row()
                         .my(px(5.))
@@ -1143,28 +1023,20 @@ impl ClassicRoom {
                         .child(text("或使用邀请码", 13., SOFT)),
                 )
                 .child(field(&self.code, "key-round", busy))
-                .child(
+                .child(connect(
                     button("join")
-                        .h(px(46.))
                         .bg(rgb(BUTTON))
                         .child(icon("log-in", 17., WHITE))
-                        .child(bold("加入房间", 14., WHITE))
-                        .when(busy, |r| r.opacity(0.5))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.connect(false, cx);
-                            cx.notify();
-                        })),
-                )
+                        .child(bold("加入房间", 14., WHITE)),
+                    false,
+                ))
                 .when(!busy, |f| {
                     f.child(
                         button("demo")
                             .h(px(34.))
                             .child(icon("headphones", 16., SOFT))
                             .child(text("体验演示频道", 13., SOFT))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.demo(0);
-                                cx.notify();
-                            })),
+                            .on_click(redraw_after(cx, |s, win, _| s.demo(0, win))),
                     )
                 });
         } else {
@@ -1178,15 +1050,9 @@ impl ClassicRoom {
                         .child(icon("server", 26., MINT)),
                 )
                 .child(
-                    col()
-                        .gap(px(8.))
+                    spaced_col(8.)
                         .mb(px(19.))
-                        .child(
-                            row()
-                                .child(bold("连接服务器", 29., WHITE))
-                                .child(fill())
-                                .child(close::settings_button(&self.close_settings)),
-                        )
+                        .child(heading("连接服务器", 29.))
                         .child(text(
                             if settings::FIXED {
                                 "连接指定服务器，进入语音大厅。"
@@ -1215,10 +1081,7 @@ impl ClassicRoom {
                     .mt(px(6.))
                     .h(px(48.))
                     .when(busy, |r| r.opacity(0.55))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.verify(cx);
-                        cx.notify();
-                    })),
+                    .on_click(redraw_after(cx, |s, _, cx| s.verify(cx))),
                 )
                 .child(server_note());
         }
@@ -1227,10 +1090,9 @@ impl ClassicRoom {
                 button("cancel-request")
                     .h(px(32.))
                     .child(text("取消连接", 14., LIGHT))
-                    .on_click(cx.listener(|s, _, _, cx| {
+                    .on_click(redraw_after(cx, |s, _, _| {
                         s.checking = None;
                         s.connecting = None;
-                        cx.notify();
                     })),
             );
         }
@@ -1247,7 +1109,7 @@ fn cover(form: Div) -> Div {
         .justify_center()
         .gap(px(21.))
         .child(col().bg(rgb(PANEL)).rounded(px(12.)).p(px(32.)).child(form))
-        .child(row().gap(px(7.)).child(icon("info", 14., SOFT)).child(text(
+        .child(spaced_row(7.).child(icon("info", 14., SOFT)).child(text(
             "服务器连接未加密，请使用可信网络。",
             12.,
             SOFT,

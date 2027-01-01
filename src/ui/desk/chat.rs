@@ -58,7 +58,22 @@ impl History {
     }
 
     pub fn is_live(&self, pages: &[Id]) -> bool {
-        !self.filtered() && self.thread.is_none() && self.focus.is_none() && pages.is_empty()
+        !self.has_banner() && pages.is_empty()
+    }
+
+    pub fn has_banner(&self) -> bool {
+        self.filtered() || self.thread.is_some() || self.focus.is_some()
+    }
+
+    pub fn empty_hint(&self, syncing: bool) -> Option<&'static str> {
+        let (waiting, empty) = if self.focus.is_some() || self.thread.is_some() {
+            ("正在定位…", "这条消息已不可用")
+        } else if !self.query.is_empty() {
+            ("正在查找…", "没有找到匹配的消息")
+        } else {
+            ("正在加载…", self.collection?.empty())
+        };
+        Some(if syncing { waiting } else { empty })
     }
 
     pub fn before(&self, pages: &[Id], messages: &[V], at_bottom: bool) -> Option<Id> {
@@ -105,14 +120,8 @@ impl History {
     }
 
     pub fn reconcile(&mut self, data: &Data) {
-        self.drafts.retain(|&(server, target, _), _| {
-            if server == 0 {
-                find(&data.friends, target)["status"] == "friend"
-            } else {
-                !find(&data.servers, server).is_null()
-                    && (server != data.server || !find(&data.channels, target).is_null())
-            }
-        });
+        self.drafts
+            .retain(|&(server, target, _), _| data.has_access(server, target));
         if let Some(parent) = &mut self.reply {
             let fresh = find(&data.messages, id(parent));
             if !fresh.is_null() {
@@ -123,6 +132,21 @@ impl History {
 }
 pub(super) fn unread(v: &V) -> Id {
     v["unread"].as_i64().unwrap_or(0).max(0)
+}
+pub(super) fn sender(m: &V) -> (Id, Div) {
+    let id = m["sender"].as_i64().unwrap_or_default();
+    let color = COLORS[(id.saturating_sub(1) as usize) % COLORS.len()];
+    (id, bold(st(m, "name"), 14., color).truncate())
+}
+pub(super) fn timestamp(m: &V, compact: bool) -> Div {
+    let t = jiff::Timestamp::from_second(m["time"].as_i64().unwrap_or_default())
+        .map(|x| {
+            x.to_zoned(jiff::tz::TimeZone::system())
+                .strftime(if compact { "%H:%M" } else { "%m-%d %H:%M" })
+                .to_string()
+        })
+        .unwrap_or_default();
+    text(t, 11., SOFT).flex_shrink_0()
 }
 pub(super) fn unread_badge(n: Id) -> Div {
     let label = if n > 99 {
@@ -141,13 +165,17 @@ pub(super) fn unread_badge(n: Id) -> Div {
         .child(bold(label, 11., WHITE))
 }
 
+fn message_text(m: &V) -> &str {
+    m["text"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| m["filename"].as_str())
+        .unwrap_or_default()
+}
+
 fn preview(m: &V) -> String {
-    let text = if st(m, "text").is_empty() {
-        st(m, "filename")
-    } else {
-        st(m, "text")
-    };
-    text.lines()
+    message_text(m)
+        .lines()
         .next()
         .unwrap_or_default()
         .chars()
@@ -175,21 +203,21 @@ impl Desk {
             || event.prefer_character_input
             || m.alt
             || m.platform
+            || m.shift
+            || self.busy
             || self.page != Page::Home
         {
             return;
         }
         if m.control
-            && !m.shift
             && matches!(key.key.as_str(), "up" | "down")
             && matches!(
                 self.modal,
                 Some(Dialog::Settings | Dialog::Sound | Dialog::Device(_))
             )
-            && !self.busy
         {
             self.preferences(self.section.adjacent(key.key == "down"), win, cx);
-        } else if !m.control && !m.shift && key.key == "escape" && !self.busy {
+        } else if !m.control && key.key == "escape" {
             if self.modal == Some(Dialog::Sharing)
                 && win
                     .context_stack()
@@ -216,21 +244,17 @@ impl Desk {
                 return;
             }
         } else if m.control
-            && !m.shift
             && matches!(key.key.as_str(), "i" | "k")
             && self.modal.is_none()
             && self.inbox.enabled
-            && !self.busy
             && !self.call.as_ref().is_some_and(|c| c.expanded)
         {
             self.open_inbox(Some(usize::from(key.key == "i")), win, cx);
         } else if m.control
-            && !m.shift
             && key.key == "f"
             && self.modal.is_none()
             && self.history.enabled
             && self.data.target > 0
-            && !self.busy
         {
             if self.in_call() {
                 if self.call.as_ref().is_some_and(|c| c.expanded) {
@@ -339,6 +363,21 @@ impl Desk {
         self.refresh_view(cx);
     }
 
+    pub(super) fn turn_page(&mut self, before: Option<Id>, cx: &mut Context<Self>) {
+        if self.syncing || self.busy {
+            return;
+        }
+        if let Some(cursor) = before {
+            self.pages.push(cursor);
+        } else {
+            self.pages.pop();
+        }
+        self.history.follow = true;
+        self.rev += 1;
+        self.sync(cx);
+        cx.notify();
+    }
+
     pub(super) fn open_thread(&mut self, mid: Id, win: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -385,7 +424,7 @@ impl Desk {
 
     pub(super) fn message_actions(&self, mid: Id, cx: &mut Context<Self>) -> Div {
         let index = mid as usize;
-        let mut buttons = row().gap(px(2.)).flex_shrink_0();
+        let mut buttons = spaced_row(2.).flex_shrink_0();
         if self.history.enabled && !self.in_call() {
             if self.history.filtered() {
                 buttons = buttons.child(
@@ -408,9 +447,8 @@ impl Desk {
             .group_hover("message-row", |s| s.opacity(1.))
             .child(
                 buttons.child(
-                    tool(("options", index), "ellipsis", "消息操作").on_click(
-                        cx.listener(move |s, _, w, cx| s.open(Dialog::Message(mid), w, cx)),
-                    ),
+                    tool(("options", index), "ellipsis", "消息操作")
+                        .on_click(open_dialog(Dialog::Message(mid), cx)),
                 ),
             )
     }
@@ -422,12 +460,7 @@ impl Desk {
             cx.notify();
             return;
         }
-        let content = if st(m, "text").is_empty() {
-            st(m, "filename")
-        } else {
-            st(m, "text")
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(content));
+        cx.write_to_clipboard(ClipboardItem::new_string(message_text(m).to_owned()));
         self.notify("已复制到剪贴板");
         cx.notify();
     }
@@ -438,7 +471,7 @@ impl Desk {
             return col().child(text("这条消息已被删除", 14., SOFT));
         }
         let own = m["sender"] == id(&self.user);
-        let mut menu = col().gap(px(9.)).child(
+        let mut menu = spaced_col(9.).child(
             text(format!("{}  ·  {}", st(m, "name"), preview(m)), 14., LIGHT)
                 .truncate()
                 .mb(px(9.)),
@@ -464,10 +497,10 @@ impl Desk {
                 );
             }
             if own {
-                menu = menu
-                    .child(chip("edit-now", "pencil", "编辑消息").on_click(
-                        cx.listener(move |s, _, w, cx| s.open(Dialog::Edit(mid), w, cx)),
-                    ));
+                menu = menu.child(
+                    chip("edit-now", "pencil", "编辑消息")
+                        .on_click(open_dialog(Dialog::Edit(mid), cx)),
+                );
             }
         }
         menu = menu.child(
@@ -489,9 +522,7 @@ impl Desk {
             menu = menu.child(
                 chip("delete-now", "trash", "删除消息")
                     .bg(rgb(DANGER))
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.open(Dialog::Confirm("delete_message", mid), w, cx)
-                    })),
+                    .on_click(open_dialog(Dialog::Confirm("delete_message", mid), cx)),
             );
         }
         menu
@@ -514,10 +545,9 @@ impl Desk {
             )
             .child(text(preview(parent), 13., LIGHT).flex_1().truncate())
             .child(
-                tool("cancel-reply", "x", "取消回复").on_click(cx.listener(|s, _, w, cx| {
+                tool("cancel-reply", "x", "取消回复").on_click(redraw_after(cx, |s, w, cx| {
                     s.history.reply = None;
                     focus(&s.draft, w, cx);
-                    cx.notify();
                 })),
             )
     }
@@ -630,12 +660,7 @@ impl Desk {
                             .bg(rgb(SELECTED))
                             .child(icon("check", 15., MINT))
                             .child(text("读到这里", 13., WHITE))
-                            .tooltip(|w, c| {
-                                component::tooltip::Tooltip::new(
-                                    "将此对话中高亮消息及之前的消息标为已读",
-                                )
-                                .build(w, c)
-                            })
+                            .tooltip(tip("将此对话中高亮消息及之前的消息标为已读"))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let mut req =
                                     Data::conversation(s.data.server, s.data.target, "mark_read");

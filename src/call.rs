@@ -220,6 +220,15 @@ impl Drop for Job {
     }
 }
 
+// Voice and screen audio occupy separate tracks for the same participant.
+fn clear_peer(id: Id, audio: &mut Option<Audio>, speak: &mut BTreeMap<Id, Instant>) {
+    speak.remove(&id);
+    if let Some(a) = audio {
+        a.remove(id);
+        a.remove(-id);
+    }
+}
+
 fn permitted_effect(sound: &Sound, restrictions: i64) -> dusklink_audio::Effect {
     if restrictions & voice_rules::EFFECTS != 0 {
         return Default::default();
@@ -400,11 +409,7 @@ impl Job {
                         .is_some_and(|p| p.generation != generation || p.web != is_web)
                     {
                         current.people.remove(&id);
-                        speak.remove(&id);
-                        if let Some(a) = &mut audio {
-                            a.remove(id);
-                            a.remove(-id);
-                        }
+                        clear_peer(id, &mut audio, &mut speak);
                     }
                     if !current.people.contains_key(&id)
                         && let Some(&level) = voice.peers.get(&id)
@@ -422,11 +427,7 @@ impl Job {
                 current.people.retain(|id, _| {
                     let keep = *id == self.me || members.contains_key(id);
                     if !keep {
-                        if let Some(a) = &mut audio {
-                            a.remove(*id);
-                            a.remove(-*id);
-                        }
-                        speak.remove(id);
+                        clear_peer(*id, &mut audio, &mut speak);
                     }
                     keep
                 });
@@ -573,13 +574,11 @@ impl Job {
                         if let Some(p) = current.people.get_mut(&id) {
                             p.connected = on;
                             if !on {
-                                speak.remove(&id);
-                                if let Some(a) = &mut audio {
-                                    a.remove(id);
-                                    a.remove(-id);
-                                    if let Some(&level) = voice.peers.get(&id) {
-                                        a.peer_volume(id, level);
-                                    }
+                                clear_peer(id, &mut audio, &mut speak);
+                                if let Some(a) = &mut audio
+                                    && let Some(&level) = voice.peers.get(&id)
+                                {
+                                    a.peer_volume(id, level);
                                 }
                                 p.sharing = false;
                                 p.mic = false;
@@ -825,7 +824,7 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{TcpListener, TcpStream};
+    use std::net::TcpStream;
 
     #[test]
     fn channel_effect_bypass_preserves_presets_and_custom_pitch() {
@@ -856,26 +855,10 @@ mod tests {
         call_screen(true, true)
     }
     fn call_screen(secure: bool, interrupt: bool) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let (listener, base, server) = crate::fixtures::server(secure);
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let closed = stop.clone();
-        let mut server = dusklink_server::Server::open(std::path::Path::new(":memory:")).unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        let mut base = Client {
-            addr: addr.to_string(),
-            ..Default::default()
-        };
-        if secure {
-            let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
-            let chain = temp.path().join("test.pem");
-            let key = temp.path().join("test.key");
-            std::fs::write(&chain, cert.cert.pem()).unwrap();
-            std::fs::write(&key, cert.signing_key.serialize_pem()).unwrap();
-            server = server.with_tls(&chain, &key).unwrap();
-            base.addr = format!("tls://{addr}");
-            base.trust = Some(crate::client::make_config(Some(chain)).unwrap());
-        }
         let capture = Arc::new(AtomicBool::new(false));
         let routing = capture.clone();
         let offline = Arc::new(AtomicBool::new(false));
@@ -906,12 +889,8 @@ mod tests {
             bad.addr = addr.to_string();
             assert!(bad.rpc(json!({"op":"hello"})).is_err());
         }
-        let register = |name: &str| {
-            let mut client = base.clone();
-            let user = client
-                .rpc(json!({"op":"register","name":name,"password":"test-password"}))
-                .unwrap();
-            client.token = user["token"].as_str().unwrap().to_owned();
+        let register = |name| {
+            let (client, user) = crate::fixtures::register(&base, name);
             (client, user["id"].as_i64().unwrap())
         };
         let (alice, a) = register("Alice");

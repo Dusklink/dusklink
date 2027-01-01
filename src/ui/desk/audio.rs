@@ -1,6 +1,5 @@
 use super::*;
 use dusklink_audio::NoiseMode;
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 
 pub(super) struct Panel {
     pub prefs: settings::Sound,
@@ -16,25 +15,14 @@ impl Panel {
         let prefs = settings::Sound::load();
         let sliders = std::array::from_fn(|i| {
             let level = prefs.volumes.get(i).copied().unwrap_or(100);
-            let state = cx.new(|_| {
-                SliderState::new()
-                    .min(0.)
-                    .max(200.)
-                    .step(1.)
-                    .default_value(level as f32)
-            });
-            cx.subscribe(&state, move |s, _, event: &SliderEvent, cx| {
-                let v = match event {
-                    SliderEvent::Change(v) | SliderEvent::Release(v) => {
-                        v.start().round().clamp(0., 200.) as u16
-                    }
-                };
+            slider_state(cx, 0., 200., 1., level as f32, move |s, value, released| {
+                let v = value as u16;
                 if i < 3 {
                     if s.audio.prefs.volumes[i] != v {
                         s.audio.prefs.volumes[i] = v;
                         s.apply_audio();
                     }
-                    if matches!(event, SliderEvent::Release(_)) {
+                    if released {
                         s.persist_audio();
                     }
                 } else if let Some(Dialog::Volume(peer)) = s.modal {
@@ -43,15 +31,12 @@ impl Panel {
                     } else {
                         s.audio.voice.peers.insert(peer, v);
                     }
-                    if matches!(event, SliderEvent::Release(_)) {
+                    if released {
                         s.persist_voice();
                     }
                     s.command(Command::PeerVolume(peer, v));
                 }
-                cx.notify();
             })
-            .detach();
-            state
         });
         Self {
             studio: studio::Studio::new(&prefs, cx),
@@ -101,42 +86,27 @@ impl Desk {
         }
         let initial = self.audio.scanned.is_none();
         self.audio.scanning = true;
-        let task = cx
-            .background_executor()
-            .spawn(async { dusklink_audio::devices() });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
-                s.audio.scanning = false;
-                s.audio.scanned = Some(Instant::now());
-                match result {
-                    Ok(d) if d != s.audio.devices => s.audio.devices = d,
-                    Err(e) if initial => s.notify(e),
-                    _ if !initial => return,
-                    _ => (),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        background(cx, dusklink_audio::devices, move |s, result, cx| {
+            s.audio.scanning = false;
+            s.audio.scanned = Some(Instant::now());
+            match result {
+                Ok(d) if d != s.audio.devices => s.audio.devices = d,
+                Err(e) if initial => s.notify(e),
+                _ if !initial => return,
+                _ => (),
+            }
+            cx.notify();
+        });
     }
     fn slider(&self, i: usize, label: &'static str, cx: &App) -> Div {
         let slider = &self.audio.sliders[i];
         let value = slider.read(cx).value().start().round() as u16;
         let color = motion::LEVEL_COLORS.get(i).copied().unwrap_or(ACCENT);
-        row()
-            .gap(px(14.))
+        spaced_row(14.)
             .h(px(37.))
             .flex_shrink_0()
             .child(text(label, 14., LIGHT).w(px(100.)))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Slider::new(slider)
-                        .bg(rgb(color))
-                        .text_color(rgb(WHITE))
-                        .accessibility_label(label),
-                ),
-            )
+            .child(fill().child(slider_control(slider, label, color)))
             .child(
                 bold(
                     format!("{value}%"),
@@ -149,11 +119,9 @@ impl Desk {
     }
     pub(super) fn peer_options(&self, id: Id, cx: &mut Context<Self>) -> Div {
         let p = self.call.as_ref().and_then(|c| c.live.people.get(&id));
-        col()
-            .gap(px(14.))
+        spaced_col(14.)
             .child(
-                row()
-                    .gap(px(10.))
+                spaced_row(10.)
                     .child(self.avatar(id, p.map_or("", |person| &person.name), 38.))
                     .child(
                         bold(p.map(|p| p.name.clone()).unwrap_or_default(), 16., WHITE).truncate(),
@@ -166,13 +134,13 @@ impl Desk {
                 SOFT,
             ))
             .child(
-                chip("peer-reset", "refresh-cw", "恢复 100%").on_click(cx.listener(
-                    move |s, _, w, cx| {
+                chip("peer-reset", "refresh-cw", "恢复 100%").on_click(redraw_after(
+                    cx,
+                    move |s, w, cx| {
                         s.audio.sliders[3].update(cx, |v, cx| v.set_value(100., w, cx));
                         s.audio.voice.peers.remove(&id);
                         s.persist_voice();
                         s.command(Command::PeerVolume(id, 100));
-                        cx.notify();
                     },
                 )),
             )
@@ -212,7 +180,7 @@ impl Desk {
                             .min_w_0(),
                     )
                     .when(active, |b| b.child(icon("check", 17., MINT)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
+                    .on_click(redraw_after(cx, move |s, _, _| {
                         if input {
                             s.audio.prefs.input = device.clone()
                         } else {
@@ -225,24 +193,20 @@ impl Desk {
                         }
                         s.persist_audio();
                         s.modal = Some(Dialog::Sound);
-                        cx.notify();
                     })),
             );
         }
-        col()
-            .gap(px(15.))
+        spaced_col(15.)
             .child(list)
             .when(names.is_empty() && self.audio.scanned.is_some(), |r| {
                 r.child(text("未检测到可用设备，请连接后刷新。", 13., SOFT))
             })
             .child(
                 row()
-                    .child(chip("back", "chevron-left", "返回").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            s.modal = Some(Dialog::Sound);
-                            cx.notify();
-                        },
-                    )))
+                    .child(
+                        chip("back", "chevron-left", "返回")
+                            .on_click(redraw_after(cx, |s, _, _| s.modal = Some(Dialog::Sound))),
+                    )
                     .child(fill())
                     .child(
                         chip(
@@ -254,10 +218,7 @@ impl Desk {
                                 "刷新设备"
                             },
                         )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.scan_audio(cx);
-                            cx.notify();
-                        })),
+                        .on_click(redraw_after(cx, |s, _, cx| s.scan_audio(cx))),
                     ),
             )
     }
@@ -272,7 +233,7 @@ impl Desk {
             .map_or_else(|| "跟随系统默认设备".into(), |n| format!("系统默认 · {n}"))
     }
     pub(super) fn audio_options(&self, compact: bool, cx: &mut Context<Self>) -> Div {
-        let mut devices = row().gap(px(14.));
+        let mut devices = spaced_row(14.);
         for (input, label, glyph, color) in [
             (true, "输入设备", "mic", LIGHT),
             (false, "输出设备", "headphones", ACCENT),
@@ -301,16 +262,14 @@ impl Desk {
                             .child(icon(glyph, 20., color)),
                     )
                     .child(
-                        col()
-                            .min_w_0()
-                            .flex_1()
+                        fill_col()
                             .gap(px(3.))
                             .child(text(label, 12., SOFT))
                             .child(bold(name, 14., WHITE).truncate()),
                     )
                     .when(lost, |r| r.child(text("离线", 12., RED)))
                     .child(icon("chevron-down", 16., SOFT))
-                    .on_click(cx.listener(move |s, _, w, cx| s.open(Dialog::Device(input), w, cx))),
+                    .on_click(open_dialog(Dialog::Device(input), cx)),
             );
         }
         let card = || {
@@ -333,26 +292,23 @@ impl Desk {
                             .child(text("共享声音仅影响远端系统音频", 12., SOFT)),
                     )
                     .child(
-                        row()
-                            .gap(px(27.))
+                        spaced_row(27.)
                             .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
+                                fill_col()
                                     .child(self.slider(0, "麦克风增益", cx))
                                     .child(self.slider(1, "播放总音量", cx))
                                     .child(self.slider(2, "共享声音", cx)),
                             )
                             .child(
                                 self.motion
-                                    .mixer(self.audio.prefs.volumes)
+                                    .art(motion::Art::Mixer(self.audio.prefs.volumes))
                                     .bg(rgb(SELECTED))
                                     .rounded(px(10.))
                                     .overflow_hidden(),
                             ),
                     ),
             );
-        let mut switches = row().gap(px(9.));
+        let mut switches = spaced_row(9.);
         for (i, label) in ["背景降噪", "回声消除", "自动增益"].into_iter().enumerate() {
             let enabled = self.audio.prefs.effects[i];
             switches = switches.child(
@@ -388,17 +344,16 @@ impl Desk {
                                 },
                             ),
                     )
-                    .on_click(cx.listener(move |s, _, _, cx| {
+                    .on_click(redraw_after(cx, move |s, _, _| {
                         s.audio.prefs.effects[i] = !enabled;
                         s.apply_audio();
                         s.persist_audio();
-                        cx.notify();
                     })),
             );
         }
         let enabled = self.audio.prefs.effects[0];
         let selected = self.audio.prefs.noise_mode;
-        let mut modes = row().gap(px(4.)).rounded(px(10.)).p(px(3.)).bg(rgb(BUTTON));
+        let mut modes = spaced_row(4.).rounded(px(10.)).p(px(3.)).bg(rgb(BUTTON));
         for (id, mode, name, hint) in [
             (
                 "light",
@@ -433,12 +388,11 @@ impl Desk {
                         13.,
                         if active && enabled { ON_PRIMARY } else { LIGHT },
                     ))
-                    .tooltip(move |w, c| component::tooltip::Tooltip::new(hint).build(w, c))
-                    .on_click(cx.listener(move |s, _, _, cx| {
+                    .tooltip(tip(hint))
+                    .on_click(redraw_after(cx, move |s, _, _| {
                         s.audio.prefs.noise_mode = mode;
                         s.apply_audio();
                         s.persist_audio();
-                        cx.notify();
                     })),
             );
         }
@@ -461,8 +415,7 @@ impl Desk {
                     .child(switches),
             )
             .child(
-                row()
-                    .gap(px(10.))
+                spaced_row(10.)
                     .when(self.call.is_none(), |r| {
                         let mic = self.audio.voice.mic;
                         r.child(
@@ -495,8 +448,9 @@ impl Desk {
                     })
                     .child(fill())
                     .child(
-                        chip("default-audio", "refresh-cw", "恢复默认").on_click(cx.listener(
-                            |s, _, w, cx| {
+                        chip("default-audio", "refresh-cw", "恢复默认").on_click(redraw_after(
+                            cx,
+                            |s, w, cx| {
                                 let quality = s.audio.prefs.quality;
                                 let old = &s.audio.prefs;
                                 s.audio.prefs = settings::Sound {
@@ -518,7 +472,6 @@ impl Desk {
                                 }
                                 s.apply_audio();
                                 s.persist_audio();
-                                cx.notify();
                             },
                         )),
                     ),

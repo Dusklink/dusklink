@@ -93,20 +93,11 @@ impl Section {
 
 impl Desk {
     pub(super) fn download_component(&mut self, cx: &mut Context<Self>) {
-        if self.component.progress.is_some() || crate::ffmpeg::ready() {
-            return;
-        }
-        let client = self.client.clone();
-        let progress = Arc::default();
-        self.component.progress = Some(Arc::clone(&progress));
-        self.component.error = None;
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::ffmpeg::install(&client, &progress) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
-                s.component.progress = None;
+        share::download(
+            self.client.clone(),
+            self,
+            |s| &mut s.component,
+            |s, result| {
                 match result {
                     Err(e) => s.component.error = Some(e),
                     Ok(()) => {
@@ -130,11 +121,9 @@ impl Desk {
                         }
                     }
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            },
+            cx,
+        );
     }
 
     pub(super) fn preferences(&mut self, section: Section, w: &mut Window, cx: &mut Context<Self>) {
@@ -231,7 +220,7 @@ impl Desk {
                         )
                     }),
             );
-        let mut links = row().gap(px(14.));
+        let mut links = spaced_row(14.);
         for (i, (section, copy, tint)) in [
             (Section::Audio, "设备与麦克风处理", LIGHT),
             (Section::Studio, "音色预设与本地试听", LIGHT),
@@ -273,68 +262,54 @@ impl Desk {
             .child(profile)
             .child(links)
             .child(
-                col()
-                    .gap(px(12.))
-                    .child(bold("账号与连接", 16., WHITE))
-                    .child(
-                        col()
-                            .rounded(px(10.))
-                            .bg(rgb(PANEL))
-                            .px(px(21.))
-                            .child(
-                                row()
-                                    .gap(px(13.))
-                                    .h(px(66.))
-                                    .child(icon("server", 19., ACCENT))
-                                    .child(text("当前服务器", 14., LIGHT))
-                                    .child(fill())
-                                    .child(
-                                        text(self.client.addr.clone(), 14., WHITE)
-                                            .max_w(px(310.))
-                                            .truncate(),
-                                    )
-                                    .child(badge(
-                                        if link { "TLS 1.3" } else { "明文连接" },
-                                        if link { MINT } else { 0xffc079 },
-                                        BUTTON,
-                                    )),
-                            )
-                            .when(self.account_controls, |panel| {
-                                panel.child(
-                                    row()
-                                        .gap(px(12.))
-                                        .h(px(60.))
-                                        .child(chip("password", "lock", "修改密码").on_click(
-                                            cx.listener(|s, _, w, cx| {
-                                                s.open(Dialog::Password, w, cx)
-                                            }),
-                                        ))
-                                        .child(
-                                            chip("logout-others", "log-out", "退出其他登录")
-                                                .on_click(cx.listener(|s, _, w, cx| {
-                                                    s.open(
-                                                        Dialog::Confirm("logout_others", 0),
-                                                        w,
-                                                        cx,
-                                                    )
-                                                })),
-                                        ),
+                spaced_col(12.).child(bold("账号与连接", 16., WHITE)).child(
+                    col()
+                        .rounded(px(10.))
+                        .bg(rgb(PANEL))
+                        .px(px(21.))
+                        .child(
+                            spaced_row(13.)
+                                .h(px(66.))
+                                .child(icon("server", 19., ACCENT))
+                                .child(text("当前服务器", 14., LIGHT))
+                                .child(fill())
+                                .child(
+                                    text(self.client.addr.clone(), 14., WHITE)
+                                        .max_w(px(310.))
+                                        .truncate(),
                                 )
-                            })
-                            .child(
-                                row().h(px(60.)).child(
-                                    quiet_button("logout")
-                                        .px(px(7.))
-                                        .h(px(34.))
-                                        .child(icon("log-out", 16., RED))
-                                        .child(bold("退出账号", 14., RED))
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            s.logout();
-                                            cx.notify();
-                                        })),
-                                ),
+                                .child(badge(
+                                    if link { "TLS 1.3" } else { "明文连接" },
+                                    if link { MINT } else { 0xffc079 },
+                                    BUTTON,
+                                )),
+                        )
+                        .when(self.account_controls, |panel| {
+                            panel.child(
+                                spaced_row(12.)
+                                    .h(px(60.))
+                                    .child(
+                                        chip("password", "lock", "修改密码")
+                                            .on_click(open_dialog(Dialog::Password, cx)),
+                                    )
+                                    .child(
+                                        chip("logout-others", "log-out", "退出其他登录").on_click(
+                                            open_dialog(Dialog::Confirm("logout_others", 0), cx),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .child(
+                            row().h(px(60.)).child(
+                                quiet_button("logout")
+                                    .px(px(7.))
+                                    .h(px(34.))
+                                    .child(icon("log-out", 16., RED))
+                                    .child(bold("退出账号", 14., RED))
+                                    .on_click(redraw_after(cx, |s, _, _| s.logout())),
                             ),
-                    ),
+                        ),
+                ),
             )
     }
     pub(super) fn settings_view(&self, size: Size<Pixels>, cx: &mut Context<Self>) -> Div {
@@ -434,8 +409,7 @@ impl Desk {
             .child(fill())
             .when(!compact, |r| {
                 r.child(
-                    row()
-                        .gap(px(6.))
+                    spaced_row(6.)
                         .pl(px(12.))
                         .pb(px(20.))
                         .child(badge("Ctrl", LIGHT, BUTTON))
@@ -454,13 +428,7 @@ impl Desk {
                     .child(bold("返回社区", 14., LIGHT))
                     .child(fill())
                     .child(badge("Esc", SOFT, BUTTON))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if !s.busy {
-                            s.modal = None;
-                            s.error.clear();
-                            cx.notify();
-                        }
-                    })),
+                    .on_click(cx.listener(Self::dismiss)),
             );
         let mut content = col().gap(px(if compact { 12. } else { 17. }));
         content = match self.section {
@@ -503,8 +471,7 @@ impl Desk {
                 };
                 content
                     .child(
-                        row()
-                            .gap(px(10.))
+                        spaced_row(10.)
                             .child(bold(crate::ffmpeg::NAME, 17., WHITE))
                             .child(fill())
                             .child(status),
@@ -522,12 +489,8 @@ impl Desk {
                     })
                     .when(installed && self.in_call(), |c| {
                         c.child(
-                            chip("back-call", "headphones", "返回通话").on_click(cx.listener(
-                                |s, _, _, cx| {
-                                    s.modal = None;
-                                    cx.notify();
-                                },
-                            )),
+                            chip("back-call", "headphones", "返回通话")
+                                .on_click(redraw_after(cx, |s, _, _| s.modal = None)),
                         )
                     })
             }
@@ -535,8 +498,7 @@ impl Desk {
             Section::Game => content
                 .child(bold("浮窗显示", 15., WHITE))
                 .child(
-                    row()
-                        .gap(px(8.))
+                    spaced_row(8.)
                         .child(
                             chip(
                                 "toggle",
@@ -588,10 +550,9 @@ impl Desk {
                                 "空闲显示聊天和私信 · 已关闭"
                             },
                         )
-                        .on_click(cx.listener(|s, _, _, cx| {
+                        .on_click(redraw_after(cx, |s, _, _| {
                             s.overlay_chat = !s.overlay_chat;
                             s.update_overlay();
-                            cx.notify();
                         })),
                     )
                 }),
@@ -608,17 +569,15 @@ impl Desk {
                         }),
                 )
                 .child(
-                    chip("reload", "refresh-cw", "重新加载插件").on_click(cx.listener(
-                        |s, _, _, cx| {
-                            match Plugins::load() {
-                                Ok(p) => {
-                                    s.plugins = p;
-                                    s.plugin_error.clear();
-                                    s.notify("插件已重新加载");
-                                }
-                                Err(e) => s.plugin_error = e,
-                            };
-                            cx.notify();
+                    chip("reload", "refresh-cw", "重新加载插件").on_click(redraw_after(
+                        cx,
+                        |s, _, _| match Plugins::load() {
+                            Ok(p) => {
+                                s.plugins = p;
+                                s.plugin_error.clear();
+                                s.notify("插件已重新加载");
+                            }
+                            Err(e) => s.plugin_error = e,
                         },
                     )),
                 ),
@@ -634,12 +593,9 @@ impl Desk {
             self.section,
             Section::Account | Section::Audio | Section::Studio | Section::Window | Section::Keys
         );
-        let header = row()
-            .gap(px(12.))
+        let header = spaced_row(12.)
             .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
+                fill_col()
                     .gap(px(3.))
                     .child(bold(scene.title, if compact { 24. } else { 28. }, WHITE))
                     .child(text(scene.caption, 13., SOFT).truncate()),
@@ -649,13 +605,7 @@ impl Desk {
                     .size(px(36.))
                     .rounded_full()
                     .bg(rgb(BUTTON))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        if !s.busy {
-                            s.modal = None;
-                            s.error.clear();
-                            cx.notify();
-                        }
-                    })),
+                    .on_click(cx.listener(Self::dismiss)),
             );
         if !simple {
             let (lead, sub) = match self.section {
@@ -679,8 +629,7 @@ impl Desk {
                 Section::Plugins => ("本地插件", "使用 /help 随时查看可用命令。"),
                 _ => ("当前版本", env!("CARGO_PKG_VERSION")),
             };
-            content = col()
-                .gap(px(17.))
+            content = spaced_col(17.)
                 .child(
                     row()
                         .h(px(119.))
@@ -701,10 +650,8 @@ impl Desk {
                 )
                 .child(content.p(px(21.)).rounded(px(10.)).bg(rgb(PANEL)));
         }
-        let page = col()
-            .flex_1()
+        let page = fill_col()
             .h_full()
-            .min_w_0()
             .px(px(if narrow { 26. } else { 42. }))
             .py(px(if compact { 18. } else { 30. }))
             .gap(px(if compact { 16. } else { 24. }))
@@ -715,7 +662,7 @@ impl Desk {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(self.motion.enter(content, 0.)),
+                    .child(self.motion.enter(content)),
             );
         row()
             .flex_1()

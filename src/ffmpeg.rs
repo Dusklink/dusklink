@@ -260,8 +260,6 @@ pub fn screen_fixture(color: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::TcpListener, thread};
-
     use crate::client::local_server;
 
     #[test]
@@ -285,23 +283,7 @@ mod tests {
             (u32::MAX.to_be_bytes().to_vec(), "大小异常"),
             ((PACKAGE.size as u32).to_be_bytes().to_vec(), "不完整"),
         ] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let client = Client {
-                addr: listener.local_addr().unwrap().to_string(),
-                ..Default::default()
-            };
-            let worker = thread::spawn(move || {
-                let mut stream = listener.accept().unwrap().0;
-                let mut header = [0; 5];
-                stream.read_exact(&mut header).unwrap();
-                assert_eq!(&header[..4], protocol::MAGIC);
-                assert_eq!(header[4], protocol::COMPONENT);
-                stream.write_all(protocol::MAGIC).unwrap();
-                let mut request = [0];
-                stream.read_exact(&mut request).unwrap();
-                assert_eq!(request[0], PACKAGE.id);
-                stream.write_all(&reply).unwrap();
-            });
+            let (client, worker) = crate::fixtures::component_reply(PACKAGE.id, reply);
             let dir = tempfile::tempdir().unwrap();
             let dest = dir.path().join("ffmpeg");
             fs::write(&dest, b"old").unwrap();

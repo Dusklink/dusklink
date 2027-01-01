@@ -9,6 +9,24 @@ pub(super) fn entrance() -> Animation {
     Animation::new(Duration::from_millis(460)).with_easing(ease_out_quint())
 }
 
+fn backdrop(image: Img) -> Div {
+    col()
+        .relative()
+        .child(image.absolute().size_full().rounded(px(12.)))
+}
+
+fn shade(angle: f32, start: u32, end: u32) -> Div {
+    col()
+        .relative()
+        .size_full()
+        .rounded(px(12.))
+        .bg(linear_gradient(
+            angle,
+            linear_color_stop(rgba(start), 0.),
+            linear_color_stop(rgba(end), 1.),
+        ))
+}
+
 impl Station {
     pub(super) fn new() -> Self {
         let scene = image::load_from_memory(include_bytes!("../../../server/src/web/station.jpg"))
@@ -23,67 +41,38 @@ impl Station {
         }
     }
 
-    pub(super) fn banner(&self, title: String, caption: String) -> Div {
-        col()
-            .relative()
+    fn landscape(&self) -> Div {
+        backdrop(img(self.horizon.clone()).object_fit(ObjectFit::Cover)).flex_shrink_0()
+    }
+
+    pub(super) fn banner(&self, title: String, caption: &'static str) -> Div {
+        self.landscape()
             .w_full()
             .h(px(108.))
-            .flex_shrink_0()
             .overflow_hidden()
             .rounded(px(12.))
             .child(
-                img(self.horizon.clone())
-                    .absolute()
-                    .size_full()
-                    .rounded(px(12.))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                col()
-                    .relative()
-                    .size_full()
+                shade(90., 0x08090aee, 0x08090a26)
                     .justify_center()
                     .px(px(24.))
                     .gap(px(3.))
-                    .rounded(px(12.))
-                    .bg(linear_gradient(
-                        90.,
-                        linear_color_stop(rgba(0x08090aee), 0.),
-                        linear_color_stop(rgba(0x08090a26), 1.),
-                    ))
                     .child(bold(title, 24., WHITE).truncate())
                     .child(text(caption, 13., LIGHT).truncate()),
             )
     }
 
     fn poster(&self, side: f32) -> Div {
-        let hero = col()
+        let hero = backdrop(img(self.poster.clone()))
             .size(px(side))
-            .relative()
             .rounded(px(12.))
-            .overflow_hidden()
-            .child(
-                img(self.poster.clone())
-                    .absolute()
-                    .size_full()
-                    .rounded(px(12.)),
-            );
+            .overflow_hidden();
         let pad = side * 0.075;
         let title = (side * 0.08).min(44.);
         hero.child(
-            col()
-                .relative()
-                .size_full()
+            shade(112., 0x07112c87, 0x07112c0a)
                 .p(px(pad))
-                .rounded(px(12.))
-                .bg(linear_gradient(
-                    112.,
-                    linear_color_stop(rgba(0x07112c87), 0.),
-                    linear_color_stop(rgba(0x07112c0a), 1.),
-                ))
                 .child(
-                    row()
-                        .gap(px(10.))
+                    spaced_row(10.)
                         .child(app_icon().size(px(26.)))
                         .child(bold("Dusklink", 21., WHITE)),
                 )
@@ -100,8 +89,7 @@ impl Station {
                 )
                 .child(fill())
                 .child(
-                    row()
-                        .gap(px(10.))
+                    spaced_row(10.)
                         .child(bars(MINT))
                         .child(bold("海岸电台", 13., WHITE)),
                 ),
@@ -152,34 +140,18 @@ impl Desk {
             _ => "晚上好",
         };
         let name = st(&self.user, "name");
-        let summary = col()
-            .relative()
+        let summary = self
+            .station
+            .landscape()
             .h(px(234.))
             .mx(px(28.))
             .mt(px(22.))
-            .flex_shrink_0()
             .child(
-                img(self.station.horizon.clone())
-                    .absolute()
-                    .size_full()
-                    .rounded(px(12.))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                col()
-                    .relative()
-                    .size_full()
+                shade(99., 0x08090af5, 0x08090a35)
                     .px(px(28.))
                     .py(px(22.))
-                    .rounded(px(12.))
-                    .bg(linear_gradient(
-                        99.,
-                        linear_color_stop(rgba(0x08090af5), 0.),
-                        linear_color_stop(rgba(0x08090a35), 1.),
-                    ))
                     .child(
-                        row()
-                            .gap(px(9.))
+                        spaced_row(9.)
                             .child(icon("audio-lines", 17., WHITE))
                             .child(text(
                                 now.strftime("%Y 年 %m 月 %d 日").to_string(),
@@ -199,7 +171,6 @@ impl Desk {
                     .child(actions),
             );
         let friends = &self.data.friends;
-        let unread_count: Id = self.data.servers.iter().chain(friends).map(unread).sum();
         let stats = [
             ("社区", "users", self.data.servers.len() as Id),
             (
@@ -212,7 +183,7 @@ impl Desk {
                 "user-plus",
                 friends.iter().filter(|f| f["status"] == "incoming").count() as Id,
             ),
-            ("未读消息", "inbox", unread_count),
+            ("未读消息", "inbox", self.data.total_unread()),
         ];
         let mut strip = row()
             .mx(px(28.))

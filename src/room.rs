@@ -123,7 +123,7 @@ mod tests {
     use super::*;
     use dusklink_server::Server;
     use std::{net::TcpListener, time::Duration};
-    struct TestServer(String, Option<mpsc::Sender<()>>);
+    struct TestServer(String, mpsc::Sender<()>);
     impl TestServer {
         fn start() -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -138,12 +138,12 @@ mod tests {
                     server.accept(stream.unwrap());
                 }
             });
-            Self(addr.to_string(), Some(stop))
+            Self(addr.to_string(), stop)
         }
     }
     impl Drop for TestServer {
         fn drop(&mut self) {
-            let _ = self.1.take().unwrap().send(());
+            let _ = self.1.send(());
             let _ = TcpStream::connect(&self.0);
         }
     }
@@ -205,11 +205,9 @@ mod tests {
         let peers: Vec<_> = (0..5).map(|_| join().unwrap()).collect();
         assert!(!peers[0].created);
         assert_eq!(peers[4].id, 5);
-        assert!(matches!(next(&guest), Packet(JOIN, 0, _)));
-        assert!(matches!(next(&guest), Packet(JOIN, 2, _)));
-        assert!(matches!(next(&guest), Packet(JOIN, 3, _)));
-        assert!(matches!(next(&guest), Packet(JOIN, 4, _)));
-        assert!(matches!(next(&guest), Packet(JOIN, 5, _)));
+        for expected in [0, 2, 3, 4, 5] {
+            assert!(matches!(next(&guest), Packet(JOIN, id, _) if id == expected));
+        }
         peers[4].tx.send(Packet(TEXT, 0, b"live".to_vec())).unwrap();
         assert!(matches!(next(&guest), Packet(TEXT, 5, _)));
         assert!(other.rx.try_recv().is_err());

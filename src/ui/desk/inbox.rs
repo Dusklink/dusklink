@@ -58,30 +58,15 @@ impl Inbox {
     // Only refresh an open, unfiltered first page when badges change.
     // Keep search results and older pages stable while the reader scans them.
     pub fn needs_refresh(&self, old: &Data, new: &Data) -> bool {
-        let badges = |data: &Data| {
-            data.servers
-                .iter()
-                .chain(&data.friends)
-                .map(|item| (id(item), unread(item)))
-                .collect::<Vec<_>>()
-        };
         self.tab <= 1
             && self.pages.is_empty()
             && self.query.is_empty()
-            && badges(old) != badges(new)
+            && old.badges().ne(new.badges())
     }
 
     pub fn reconcile(&mut self, data: &Data) {
         self.items.retain(|item| {
-            let Some((server, target)) = destination(item) else {
-                return false;
-            };
-            if server == 0 {
-                find(&data.friends, target)["status"] == "friend"
-            } else {
-                !find(&data.servers, server).is_null()
-                    && (server != data.server || !find(&data.channels, target).is_null())
-            }
+            destination(item).is_some_and(|(server, target)| data.has_access(server, target))
         });
     }
 }
@@ -162,23 +147,14 @@ impl Desk {
             .bg(rgb(BUTTON))
             .child(icon("inbox", 22., WHITE))
             .when(self.modal.is_none(), |b| {
-                b.tooltip(|w, c| {
-                    component::tooltip::Tooltip::new("收件箱  Ctrl+I    全局搜索  Ctrl+K")
-                        .build(w, c)
-                })
+                b.tooltip(tip("收件箱  Ctrl+I    全局搜索  Ctrl+K"))
             })
             .on_click(cx.listener(|s, _, w, cx| s.open_inbox(Some(1), w, cx)))
     }
 
     pub(super) fn inbox_panel(&self, cx: &mut Context<Self>) -> Div {
         let inbox = &self.inbox;
-        let pending: Id = self
-            .data
-            .servers
-            .iter()
-            .chain(&self.data.friends)
-            .map(unread)
-            .sum();
+        let pending = self.data.total_unread();
         const TAB_WIDTH: f32 = 100.;
         const GAP: f32 = 6.;
         let mut tabs = row().relative().gap(px(GAP)).child(
@@ -242,46 +218,27 @@ impl Desk {
         }
         for item in &inbox.items {
             let mid = id(item);
-            let sender = item["sender"].as_i64().unwrap_or_default();
+            let (sender, name) = chat::sender(item);
             let source = if item["server"] == 0 {
                 format!("私信 · {}", st(item, "source"))
             } else {
                 format!("{}   /   # {}", st(item, "community"), st(item, "source"))
             };
-            let time = jiff::Timestamp::from_second(item["time"].as_i64().unwrap_or_default())
-                .map(|x| {
-                    x.to_zoned(jiff::tz::TimeZone::system())
-                        .strftime("%m-%d %H:%M")
-                        .to_string()
-                })
-                .unwrap_or_default();
             let mut summary = st(item, "text").replace(['\r', '\n'], " ");
             if item["filename"].is_string() {
                 summary = format!("{}   {}", st(item, "filename"), summary);
             }
             let unread = item["unread"] == true;
-            let details = col()
-                .flex_1()
-                .min_w_0()
+            let details = fill_col()
                 .gap(px(5.))
                 .child(
-                    row()
-                        .gap(px(10.))
-                        .child(
-                            bold(
-                                st(item, "name"),
-                                14.,
-                                COLORS[(sender.saturating_sub(1) as usize) % 4],
-                            )
-                            .max_w(px(154.))
-                            .truncate(),
-                        )
+                    spaced_row(10.)
+                        .child(name.max_w(px(154.)))
                         .child(text(source, 12., SOFT).truncate().flex_1())
-                        .child(text(time, 11., SOFT).flex_shrink_0()),
+                        .child(chat::timestamp(item, false)),
                 )
                 .child(
-                    row()
-                        .gap(px(7.))
+                    spaced_row(7.)
                         .when(item["filename"].is_string(), |r| {
                             r.child(icon("paperclip", 15., MINT))
                         })
@@ -314,8 +271,7 @@ impl Desk {
                     .on_click(cx.listener(move |s, _, w, cx| s.open_hit(mid, w, cx))),
             );
         }
-        let mut footer = row()
-            .gap(px(8.))
+        let mut footer = spaced_row(8.)
             .child(text(
                 format!(
                     "第 {} 页   ·   {} 条结果   ·   点击查看上下文，Esc 返回",
@@ -348,12 +304,10 @@ impl Desk {
                 }),
             ));
         }
-        col()
-            .gap(px(12.))
-            .child(self.motion.hero(inbox.scene().1, "跨社区搜索", true))
+        spaced_col(12.)
+            .child(self.motion.inbox_header(inbox.scene().1))
             .child(
-                row()
-                    .gap(px(10.))
+                spaced_row(10.)
                     .child(fill().child(field(&self.arg, "search", false)))
                     .child(
                         solid("find-hits", "搜索", "search")

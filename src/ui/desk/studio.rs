@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const PRESETS: [(&str, &str, u32, i8, &str); 6] = [
@@ -33,30 +32,18 @@ impl Studio {
             } else {
                 (0., 100., prefs.mix as f32)
             };
-            let state = cx.new(|_| {
-                SliderState::new()
-                    .min(min)
-                    .max(max)
-                    .step(1.)
-                    .default_value(value)
-            });
-            cx.subscribe(&state, move |s, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(v) | SliderEvent::Release(v)) = event;
-                let val = v.start().round();
+            slider_state(cx, min, max, 1., value, move |s, val, released| {
                 s.audio.studio.stop();
                 if i == 0 {
-                    s.audio.prefs.pitch = val.clamp(-12., 12.) as i8;
+                    s.audio.prefs.pitch = val as i8;
                 } else {
-                    s.audio.prefs.mix = val.clamp(0., 100.) as u8;
+                    s.audio.prefs.mix = val as u8;
                 }
                 s.apply_audio();
-                if matches!(event, SliderEvent::Release(_)) {
+                if released {
                     s.persist_audio();
                 }
-                cx.notify();
             })
-            .detach();
-            state
         });
         Self {
             sliders,
@@ -138,12 +125,10 @@ impl Desk {
         self.audio.studio.preview = Some(phase.clone());
         let sound = self.audio.prefs.clone();
         let worker = phase.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::call::preview(sound, worker) });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await;
-            let _ = weak.update(cx, |s, cx| {
+        background(
+            cx,
+            move || crate::call::preview(sound, worker),
+            move |s, result, cx| {
                 if s.audio
                     .studio
                     .preview
@@ -156,9 +141,8 @@ impl Desk {
                     }
                     cx.notify();
                 }
-            });
-        })
-        .detach();
+            },
+        );
         cx.notify();
     }
     pub(super) fn studio_allowed(&self) -> bool {
@@ -187,21 +171,17 @@ impl Desk {
                 if active { ON_PRIMARY } else { LIGHT },
             ))
             .when(self.modal.is_none(), |b| {
-                b.tooltip(move |w, c| {
-                    component::tooltip::Tooltip::new(if active {
-                        "变音已开启 · 打开变音工坊"
-                    } else {
-                        "变音工坊"
-                    })
-                    .build(w, c)
-                })
+                b.tooltip(tip(if active {
+                    "变音已开启 · 打开变音工坊"
+                } else {
+                    "变音工坊"
+                }))
             })
             .on_click(cx.listener(|s, _, w, cx| s.preferences(Section::Studio, w, cx)))
     }
     pub(super) fn studio_page(&self, small: bool, cx: &mut Context<Self>) -> Div {
         if !self.studio_allowed() {
-            return col()
-                .gap(px(10.))
+            return spaced_col(10.)
                 .p(px(24.))
                 .bg(rgb(PANEL))
                 .rounded(px(10.))
@@ -249,8 +229,7 @@ impl Desk {
                     .w(px(235.))
                     .flex_shrink_0()
                     .child(
-                        row()
-                            .gap(px(8.))
+                        spaced_row(8.)
                             .child(icon("audio-lines", 15., color))
                             .child(bold(
                                 if active {
@@ -286,7 +265,7 @@ impl Desk {
                     move |d, t| d.child(ribbon(color, pitch, mix, t)),
                 ),
             );
-        let mut choices = row().gap(px(10.));
+        let mut choices = spaced_row(10.);
         for (i, (title, glyph, tint, _, _)) in PRESETS.into_iter().enumerate() {
             let on = i == selected;
             choices = choices.child(
@@ -326,8 +305,7 @@ impl Desk {
                     .on_click(cx.listener(move |s, _, w, cx| s.select_preset(i, w, cx))),
             );
         }
-        let mut knobs = col()
-            .gap(px(7.))
+        let mut knobs = spaced_col(7.)
             .px(px(21.))
             .py(px(if small { 10. } else { 16. }))
             .bg(rgb(PANEL))
@@ -351,14 +329,11 @@ impl Desk {
                     .h(px(35.))
                     .gap(px(14.))
                     .child(text(title, 14., LIGHT).w(px(75.)))
-                    .child(
-                        fill().child(
-                            Slider::new(&self.audio.studio.sliders[i])
-                                .bg(rgb(color))
-                                .text_color(rgb(WHITE))
-                                .accessibility_label(title),
-                        ),
-                    )
+                    .child(fill().child(slider_control(
+                        &self.audio.studio.sliders[i],
+                        title,
+                        color,
+                    )))
                     .child(bold(v, 14., color).w(px(76.)).text_right()),
             );
         }
@@ -392,12 +367,11 @@ impl Desk {
                                     13.,
                                     LIGHT,
                                 ))
-                                .on_click(cx.listener(|s, _, _, cx| {
+                                .on_click(redraw_after(cx, |s, _, _| {
                                     s.audio.studio.stop();
                                     s.audio.prefs.bypass = !s.audio.prefs.bypass;
                                     s.apply_audio();
                                     s.persist_audio();
-                                    cx.notify();
                                 })),
                         )
                     })
@@ -413,12 +387,9 @@ impl Desk {
             .child(choices)
             .child(knobs)
             .child(
-                row()
-                    .gap(px(14.))
+                spaced_row(14.)
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
+                        fill_col()
                             .gap(px(4.))
                             .child(bold(
                                 if self.call.is_some() {

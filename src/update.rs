@@ -198,36 +198,18 @@ mod tests {
 
     #[test]
     fn client_rejects_unsigned_manifest_and_incomplete_installers() {
-        fn response(id: u8, length: u32, data: Vec<u8>) -> Client {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap().to_string();
-            std::thread::spawn(move || {
-                let mut stream = listener.accept().unwrap().0;
-                let mut header = [0; 5];
-                stream.read_exact(&mut header).unwrap();
-                assert_eq!(&header[..4], MAGIC);
-                assert_eq!(header[4], COMPONENT);
-                stream.write_all(MAGIC).unwrap();
-                let mut request = [0];
-                stream.read_exact(&mut request).unwrap();
-                assert_eq!(request[0], id);
-                stream.write_all(&length.to_be_bytes()).unwrap();
-                stream.write_all(&data).unwrap();
-            });
-            Client {
-                addr,
-                ..Default::default()
-            }
+        fn response(id: u8, length: u32, data: &[u8]) -> Client {
+            crate::fixtures::component_reply(id, [&length.to_be_bytes()[..], data].concat()).0
         }
         let bytes = serde_json::to_vec(&sample()).unwrap();
-        assert!(check(&response(UPDATE_MANIFEST, bytes.len() as u32, bytes)).is_err());
+        assert!(check(&response(UPDATE_MANIFEST, bytes.len() as u32, &bytes)).is_err());
         assert!(
-            check(&response(UPDATE_MANIFEST, UPDATE_EMPTY, vec![]))
+            check(&response(UPDATE_MANIFEST, UPDATE_EMPTY, &[]))
                 .unwrap()
                 .is_none()
         );
         for code in [COMPONENT_UNKNOWN, COMPONENT_BUSY, u32::MAX] {
-            assert!(check(&response(UPDATE_MANIFEST, code, vec![])).is_err());
+            assert!(check(&response(UPDATE_MANIFEST, code, &[])).is_err());
         }
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join(SETUP);
@@ -241,11 +223,11 @@ mod tests {
             .unwrap()
             .0;
         for (length, data) in [(4, b"abc".as_slice()), (4, b"abce"), (5, b"")] {
-            assert!(download_to(&response(id, length, data.to_vec()), &release, &dest).is_err());
+            assert!(download_to(&response(id, length, data), &release, &dest).is_err());
             assert_eq!(fs::read(&dest).unwrap(), b"old");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         }
-        download_to(&response(id, 4, b"abcd".to_vec()), &release, &dest).unwrap();
+        download_to(&response(id, 4, b"abcd"), &release, &dest).unwrap();
         assert!(verified(&release, &dest));
     }
 

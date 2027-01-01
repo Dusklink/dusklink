@@ -2,6 +2,8 @@
 mod call;
 mod client;
 mod ffmpeg;
+#[cfg(test)]
+mod fixtures;
 mod keys;
 mod media;
 mod room;
@@ -39,7 +41,6 @@ fn picture_bgra(pixels: image::RgbaImage) -> Picture {
     Arc::new(RenderImage::new([Frame::new(pixels)]))
 }
 
-const CHANNELS: [&str; 4] = ["深夜放映室", "游戏开黑", "音乐小屋", "休闲闲聊"];
 const NAMES: [&str; 4] = ["小满", "阿柴", "北岛", "桃子"];
 #[derive(Clone, Copy, PartialEq)]
 enum Popup {
@@ -100,7 +101,7 @@ struct ClassicRoom {
     screen_source: Option<usize>,
     legacy_screen: bool,
     preview: Option<dusklink_screen::Decoder>,
-    frame: Option<(usize, Picture)>,
+    frame: Option<Picture>,
     audio: dusklink_audio::ClassicAudio,
     deaf: bool,
 }
@@ -121,22 +122,7 @@ impl ClassicRoom {
                     .thumbnail(180, 180),
             )
         });
-        let (initial, remembered) = settings::load();
-        let address = cx.new(|cx| {
-            InputState::new(win, cx)
-                .placeholder("例如 192.168.1.8:47830")
-                .default_value(initial)
-        });
-        cx.subscribe_in(&address, win, |this, _, event, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. })
-                && !this.joined
-                && this.endpoint.is_none()
-            {
-                this.verify(cx);
-                cx.notify();
-            }
-        })
-        .detach();
+        let (address, remembered) = ui::server_address(win, cx);
         let input = cx.new(|cx| InputState::new(win, cx).placeholder("发送消息…"));
         let nickname = cx.new(|cx| {
             InputState::new(win, cx)
@@ -144,39 +130,32 @@ impl ClassicRoom {
                 .placeholder("你的昵称")
         });
         let code = cx.new(|cx| InputState::new(win, cx).placeholder("粘贴房间邀请码"));
-        cx.subscribe_in(&code, win, |this, _, event, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. })
-                && !this.joined
-                && this.endpoint.is_some()
-            {
-                this.connect(false, cx);
-                cx.notify();
-            }
-        })
-        .detach();
+        for (field, joining) in [(&address, false), (&code, true)] {
+            cx.subscribe_in(field, win, move |s, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && !s.joined
+                    && s.endpoint.is_some() == joining
+                {
+                    if joining {
+                        s.connect(false, cx);
+                    } else {
+                        s.verify(cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         cx.subscribe_in(&input, win, |this, _, event, win, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) && this.popup.is_none() {
                 this.send(win, cx);
             }
         })
         .detach();
-        let executor = cx.background_executor().clone();
-        cx.spawn_in(win, async move |weak, cx| {
-            let mut interval = 18;
-            loop {
-                executor.timer(Duration::from_millis(interval)).await;
-                interval = match cx.update(|win, cx| {
-                    weak.update(cx, |this, cx| {
-                        this.tick(win, cx);
-                        if this.room.is_some() { 6 } else { 18 }
-                    })
-                }) {
-                    Ok(Ok(ms)) => ms,
-                    _ => break,
-                };
-            }
-        })
-        .detach();
+        ui::poll_window(win, cx, 18, |s, win, cx| {
+            s.tick(win, cx);
+            if s.room.is_some() { 6 } else { 18 }
+        });
         let mut app = Self {
             close_settings: ui::close::install(win, cx),
             address,
@@ -215,11 +194,12 @@ impl ClassicRoom {
         if remembered {
             app.verify(cx);
         } else if !settings::FIXED {
-            app.address.update(cx, |a, cx| a.focus(win, cx));
+            ui::focus(&app.address, win, cx);
         }
         app
     }
-    fn reset(&mut self) {
+    fn reset(&mut self, win: &mut Window) {
+        self.clear_frame(win);
         self.room = None;
         self.error = None;
         self.chat = true;
@@ -236,8 +216,8 @@ impl ClassicRoom {
         self.seconds = 0;
         self.joined = false;
     }
-    fn demo(&mut self, index: usize) {
-        self.reset();
+    fn demo(&mut self, index: usize, win: &mut Window) {
+        self.reset(win);
         self.channel = index;
         self.me = 2;
         self.joined = true;
@@ -312,7 +292,7 @@ impl ClassicRoom {
     fn send(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value();
         if self.post(text.trim().into()) {
-            self.input.update(cx, |s, cx| s.set_value("", win, cx));
+            ui::clear(&self.input, win, cx);
         }
         cx.notify();
     }
@@ -357,7 +337,7 @@ impl ClassicRoom {
         self.screen_source = None;
         self.legacy_screen = false;
         self.preview = None;
-        if let Some((_, frame)) = self.frame.take() {
+        if let Some(frame) = self.frame.take() {
             let _ = win.drop_image(frame);
         }
     }
@@ -419,7 +399,7 @@ impl ClassicRoom {
                     self.address
                         .update(cx, |v, cx| v.set_value(addr.clone(), win, cx));
                     self.endpoint = Some(addr);
-                    self.nickname.update(cx, |v, cx| v.focus(win, cx));
+                    ui::focus(&self.nickname, win, cx);
                 }
                 Err(e) => {
                     use std::io::ErrorKind::*;
@@ -430,7 +410,7 @@ impl ClassicRoom {
                         _ => "连接失败，请检查地址并确认服务端已启动。",
                     });
                     if !settings::FIXED {
-                        self.address.update(cx, |v, cx| v.focus(win, cx));
+                        ui::focus(&self.address, win, cx);
                     }
                 }
             }
@@ -442,15 +422,14 @@ impl ClassicRoom {
             self.connecting = None;
             match result {
                 Ok(room) => {
-                    self.clear_frame(win);
-                    self.reset();
+                    self.reset(win);
                     self.me = room.id;
                     self.members.insert(self.me, Member::new(&room.name, false));
                     let created = room.created;
-                    self.code.update(cx, |v, cx| v.set_value("", win, cx));
+                    ui::clear(&self.code, win, cx);
                     self.joined = true;
                     self.room = Some(room);
-                    self.input.update(cx, |s, cx| s.set_value("", win, cx));
+                    ui::clear(&self.input, win, cx);
                     self.open_speakers();
                     if created {
                         self.popup = Some(Popup::Invite);
@@ -470,18 +449,16 @@ impl ClassicRoom {
         }
         for _ in 0..40 {
             let Some(room) = &self.room else { break };
-            let Packet(kind, id, data) = match room.rx.try_recv() {
+            let Packet(kind, i, data) = match room.rx.try_recv() {
                 Ok(p) => p,
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
-                    self.clear_frame(win);
-                    self.reset();
+                    self.reset(win);
                     self.error = Some("已与服务器断开连接。请重试。");
                     redraw = true;
                     break;
                 }
             };
-            let i = id;
             match kind {
                 room::JOIN => {
                     self.members
@@ -563,10 +540,10 @@ impl ClassicRoom {
                 }
             }
         }
-        if let (Some(id), Some(decoder)) = (self.screen_source, &mut self.preview) {
+        if let Some(decoder) = &mut self.preview {
             match decoder.poll() {
                 Ok(Some(image)) => {
-                    if let Some((_, old)) = self.frame.replace((id, picture_bgra(image))) {
+                    if let Some(old) = self.frame.replace(picture_bgra(image)) {
                         let _ = win.drop_image(old);
                     }
                     redraw = true;

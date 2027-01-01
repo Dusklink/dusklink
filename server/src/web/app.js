@@ -41,11 +41,13 @@ const paths = {
   expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
   check: "M4 12l5 5L20 6",
 };
+function svgElement(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
 function icon(name, size = 19) {
-  const ns = "http://www.w3.org/2000/svg",
-    svg = document.createElementNS(ns, "svg"),
-    path = document.createElementNS(ns, "path");
-  for (const [k, v] of Object.entries({
+  const svg = svgElement("svg", {
     viewBox: "0 0 24 24",
     width: size,
     height: size,
@@ -55,10 +57,8 @@ function icon(name, size = 19) {
     "stroke-linecap": "round",
     "stroke-linejoin": "round",
     "aria-hidden": true,
-  }))
-    svg.setAttribute(k, v);
-  path.setAttribute("d", paths[name]);
-  svg.append(path);
+  });
+  svg.append(svgElement("path", { d: paths[name] }));
   return svg;
 }
 function el(tag, cls = "", ...children) {
@@ -97,12 +97,8 @@ function wire(id, image, fn, label = "") {
 function modal(title, ...nodes) {
   $("modal").querySelector("strong").textContent = title;
   $("panel").replaceChildren(...nodes);
-  if ($("modal").open)
-    animate($("panel"), [
-      { opacity: 0.3, transform: "translateX(8px)" },
-      { opacity: 1, transform: "none" },
-    ]);
-  if (!$("modal").open) $("modal").showModal();
+  if ($("modal").open) fadeIn($("panel"), "translateX(8px)", 0.3);
+  else $("modal").showModal();
 }
 const close = () => $("modal").close();
 $("modal").addEventListener("close", () => {
@@ -122,23 +118,30 @@ function notice(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 3900);
 }
-function promptForm(title, hint, fn, value = "", multiline = false, extra = null) {
-  const input = el(multiline ? "textarea" : "input"),
-    submit = el("button", "primary", title);
-  input.value = value;
-  input.placeholder = hint;
-  input.required = true;
-  if (multiline) input.rows = 6;
-  const form = el("form", "", input, ...(extra ? [extra] : []), submit);
+function submitForm(form, label, save) {
+  const submit = el("button", "primary", label);
+  form.append(submit);
   form.onsubmit = action(async (e) => {
     e.preventDefault();
     submit.disabled = true;
     try {
-      await fn(input.value.trim());
-      if (form.isConnected) close();
+      await save();
     } finally {
       submit.disabled = false;
     }
+  });
+}
+function promptForm(title, hint, fn, value = "", multiline = false, extra = null) {
+  const input = el(multiline ? "textarea" : "input");
+  input.value = value;
+  input.placeholder = hint;
+  input.required = true;
+  if (multiline) input.rows = 6;
+  const form = el("form", "", input);
+  if (extra) form.append(extra);
+  submitForm(form, title, async () => {
+    await fn(input.value.trim());
+    if (form.isConnected) close();
   });
   modal(title, form);
   input.focus();
@@ -163,6 +166,7 @@ const pending = new Set(),
   drafts = new Map(),
   avatars = new Map();
 const server = () => servers.find((s) => s.id === serverId);
+const roomIcon = (r) => !r ? "inbox" : !r.kind ? "chat" : r.kind === "voice" ? "voice" : "hash";
 const scope = () => (room?.kind ? { channel: room.id } : { user: room.id });
 const key = () => JSON.stringify([serverId, room.id, view.thread || 0]);
 const can = (mask) => !room?.kind || !!(server()?.permissions & mask);
@@ -220,16 +224,9 @@ function newNonce() {
     "",
   );
 }
-const filters = {
-  unread: "未读",
-  all: "全部",
-  replies: "回复我的",
-  saved: "收藏",
-  pinned: "置顶",
-  files: "文件",
-};
 const badge = (b, n) => {
   if (n) b.append(el("b", "", String(n > 99 ? "99+" : n)));
+  return b;
 };
 const feed = $("feed"),
   draft = $("draft");
@@ -239,6 +236,7 @@ const settings = community({
   row,
   action,
   textBtn,
+  submitForm,
   api,
   modal,
   close,
@@ -293,6 +291,9 @@ function animate(node, frames, duration = 280) {
   if (!reduced.matches && !root.classList.contains("still"))
     node.animate(frames, { duration, easing: "cubic-bezier(.22,1,.36,1)" });
 }
+function fadeIn(node, transform, opacity = 0) {
+  animate(node, [{ opacity, transform }, { opacity: 1, transform: "none" }]);
+}
 function toggleIcon(id, name, title) {
   const button = $(id);
   button.title = title;
@@ -326,13 +327,10 @@ $("motion").onclick = () => {
   localStorage.setItem("dusklink-still", root.classList.contains("still") ? "0" : "1");
   applyMotion();
 };
+const timeOfDay = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 function updateClock() {
   const now = new Date();
-  $("clock").textContent = now.toLocaleTimeString("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  $("clock").textContent = timeOfDay.format(now);
   if (!$("gate").hidden) setTimeout(updateClock, 60000 - now.getSeconds() * 1000 - now.getMilliseconds());
 }
 updateClock();
@@ -350,10 +348,7 @@ $("reveal").onclick = () => showPassword($("password").type === "password");
 function showAuth(createAccount) {
   register = createAccount;
   showPassword(false);
-  animate($("authTitle"), [
-    { opacity: 0, transform: "translateY(9px)" },
-    { opacity: 1, transform: "none" },
-  ]);
+  fadeIn($("authTitle"), "translateY(9px)");
   $("authTitle").textContent = register ? "创建账号" : "登录社区";
   $("password").autocomplete = register ? "new-password" : "current-password";
   $("submitAuth").firstElementChild.textContent = register ? "注册并进入" : "登录";
@@ -519,7 +514,7 @@ function roster() {
   const nodes = [];
   for (const online of [true, false]) {
     const group = members.filter((m) => !!m.online === online);
-    if (group.length) nodes.push(el("div", "heading", (online ? "在线" : "离线") + " · " + group.length));
+    if (group.length) nodes.push(heading((online ? "在线" : "离线") + " · " + group.length));
     for (const m of group) {
       const type = m.group_name || { owner: "创建者", admin: "管理员" }[m.role];
       const b = btn(
@@ -566,24 +561,17 @@ function switchRows(container, nodes, selector) {
   );
 }
 function drawNav() {
+  const community = server();
   $("servers").replaceChildren(
-    ...servers.map((s) => {
-      const b = btn(
-        s.name,
-        null,
-        () => openServer(s.id),
-        serverId === s.id ? "selected" : "",
-        Array.from(s.name)[0],
-      );
-      badge(b, s.unread);
-      return b;
-    }),
+    ...servers.map((s) =>
+      badge(btn(s.name, null, () => openServer(s.id), s === community ? "selected" : "", [...s.name][0]), s.unread),
+    ),
   );
   $("home").classList.toggle("selected", !serverId);
-  $("sideTitle").textContent = server()?.name || "Dusklink 社区";
-  $("manage").hidden = !server();
-  $("editChannel").hidden = !room?.kind || !(server()?.permissions & 128);
-  $("invite").hidden = !server()?.invite;
+  $("sideTitle").textContent = community?.name || "Dusklink 社区";
+  $("manage").hidden = !community;
+  $("editChannel").hidden = !room?.kind || !(community?.permissions & 128);
+  $("invite").hidden = !community?.invite;
   $("myName").textContent = me.name;
   $("myAvatar").replaceChildren(avatar(me, true));
   const inbox = row("收件箱", "inbox", () => openInbox(), !!view.filter && view.filter !== "saved");
@@ -592,21 +580,16 @@ function drawNav() {
     [...servers, ...friends].reduce((n, s) => n + s.unread, 0),
   );
   const nodes = [inbox, row("我的收藏", "saved", () => openInbox("saved"), view.filter === "saved")];
-  if (server()) {
+  if (community) {
     for (const kind of ["text", "voice"]) {
       nodes.push(
         heading(
           kind === "text" ? "文字频道" : "语音频道",
-          server().permissions & 128 ? () => addChannel(kind) : null,
+          community.permissions & 128 ? () => addChannel(kind) : null,
         ),
       );
       for (const c of channels.filter((c) => c.kind === kind)) {
-        const b = row(
-          c.name,
-          kind === "text" ? "hash" : "voice",
-          () => openRoom(c),
-          room?.kind && room.id === c.id,
-        );
+        const b = row(c.name, roomIcon(c), () => openRoom(c), room?.kind && room.id === c.id);
         badge(b, c.unread);
         if (c.participants?.length) b.append(el("small", "", c.participants.length + " 人"));
         nodes.push(b);
@@ -624,7 +607,7 @@ function drawNav() {
   }
   call.incoming(friends);
   switchRows($("channels"), nodes, ".selected");
-  $("members").hidden = $("people").hidden = !server();
+  $("members").hidden = $("people").hidden = !community;
   $("members").replaceChildren(...roster());
   if (room) updateComposer();
 }
@@ -661,10 +644,7 @@ async function refreshNav() {
     const intro = feed.querySelector(".intro h2 span");
     if (intro) intro.textContent = active.name;
   }
-  if (
-    room &&
-    !(room.kind ? channels : friends.filter((x) => x.status === "friend")).some((x) => x.id === room.id)
-  ) {
+  if (room && !(room.kind ? active : friends.some((f) => f.id === room.id && f.status === "friend"))) {
     close();
     openInbox();
     notice("当前对话已不可访问");
@@ -730,22 +710,19 @@ async function watchRoom(signal) {
     }
   }
 }
-const covers = {
-  all: ["全部消息", "跨社区查找频道消息与私信。", "chat"],
-  unread: ["未读消息", "从上次读到的位置继续。", "inbox"],
-  replies: ["回复我的", "回到有人回应你的对话。", "reply"],
-  saved: ["我的收藏", "重温你标记过的消息。", "saved"],
-  files: ["共享文件", "按文件名、社区或发送者查找。", "file"],
-  pinned: ["置顶消息", "查看频道里置顶的内容。", "pinned"],
+const filters = {
+  unread: ["未读", "未读消息", "从上次读到的位置继续。", "inbox"],
+  all: ["全部", "全部消息", "跨社区查找频道消息与私信。", "chat"],
+  replies: ["回复我的", "回复我的", "回到有人回应你的对话。", "reply"],
+  saved: ["收藏", "我的收藏", "重温你标记过的消息。", "saved"],
+  pinned: ["置顶", "置顶消息", "查看频道里置顶的内容。", "pinned"],
+  files: ["文件", "共享文件", "按文件名、社区或发送者查找。", "file"],
 };
 function inboxArt(filter) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 240 128");
-  svg.setAttribute("aria-hidden", "true");
+  const svg = svgElement("svg", { viewBox: "0 0 240 128", "aria-hidden": true });
   const tones = ["#72767e", "#8a8f98", "#a1a4a9", "#c9cbd1", "#f7f8f8"];
   function shape(tag, attrs, delay) {
-    const part = document.createElementNS(svg.namespaceURI, tag);
-    for (const [name, value] of Object.entries(attrs)) part.setAttribute(name, value);
+    const part = svgElement(tag, attrs);
     part.style.animationDelay = delay + "ms";
     svg.append(part);
   }
@@ -801,7 +778,7 @@ function drawCover(filter) {
   const cover = $("inboxCover");
   if (cover.dataset.filter === filter) return;
   cover.dataset.filter = filter;
-  const [title, caption, glyph] = covers[filter];
+  const [, title, caption, glyph] = filters[filter];
   cover.replaceChildren(
     el(
       "div",
@@ -836,7 +813,7 @@ function select(next, mode) {
   $("filters").hidden = !view.filter;
   $("composer").hidden = !room || !!view.around;
   $("title").replaceChildren(
-    icon(room ? (room.kind ? (room.kind === "voice" ? "voice" : "hash") : "chat") : "inbox", 22),
+    icon(roomIcon(room), 22),
     el("span", "truncate", room?.name || "收件箱"),
   );
   draft.value = room ? drafts.get(key())?.text || "" : "";
@@ -866,7 +843,7 @@ function select(next, mode) {
     drawCover(view.filter);
     switchRows(
       $("tabs"),
-      Object.entries(filters).map(([id, name]) =>
+      Object.entries(filters).map(([id, [name]]) =>
         textBtn(name, () => openInbox(id, { query: $("query").value }), view.filter === id ? "active" : ""),
       ),
       ".active",
@@ -878,14 +855,15 @@ function select(next, mode) {
     watchRoom(watcher.signal);
   } else refreshFeed(true).catch((e) => notice(e.message));
 }
+function clearServer() {
+  serverId = 0;
+  channels = [];
+  members = [];
+  navVersion++;
+}
 function openRoom(next, mode = {}) {
   if (!next) return;
-  if (!next.kind) {
-    serverId = 0;
-    channels = [];
-    members = [];
-    navVersion++;
-  }
+  if (!next.kind) clearServer();
   select(next, mode);
 }
 function openInbox(filter = "unread", opts = {}) {
@@ -962,12 +940,14 @@ function empty(image, title, description, ...actions) {
 const dayOptions = { month: "long", day: "numeric", weekday: "short" };
 const shortDay = new Intl.DateTimeFormat("zh-CN", dayOptions);
 const fullDay = new Intl.DateTimeFormat("zh-CN", { ...dayOptions, year: "numeric" });
-const timeOfDay = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 function date(time) {
   const d = new Date(time * 1000);
   return (d.getFullYear() === new Date().getFullYear() ? shortDay : fullDay).format(d);
 }
 const clock = (t) => timeOfDay.format(t * 1000);
+function author(m, timestamp) {
+  return el("div", "author", el("strong", "", m.name), el("time", "", timestamp));
+}
 function result(m) {
   const line = btn(
     "定位消息 " + m.id,
@@ -975,11 +955,7 @@ function result(m) {
     async () => {
       const mode = { around: m.id, unread: m.unread, back: view };
       if (m.server) await openServer(m.server, m.target, mode);
-      else
-        openRoom(
-          friends.find((f) => f.id === m.target),
-          mode,
-        );
+      else openRoom(friends.find((f) => f.id === m.target), mode);
     },
     "result",
   );
@@ -990,7 +966,7 @@ function result(m) {
       "div",
       "stretch",
       el("div", "source truncate", source),
-      el("div", "author", el("strong", "", m.name), el("time", "", date(m.time) + " " + clock(m.time))),
+      author(m, date(m.time) + " " + clock(m.time)),
       el("div", "body truncate", m.text || m.filename || ""),
     ),
   );
@@ -1076,25 +1052,20 @@ function emojis(fn) {
   return el("div", "emojis", ...info.reactions.map((e) => textBtn(e, () => fn(e), "")));
 }
 function replyTo(m) {
+  close();
   if (view.around) openRoom(room);
   updateExtras({ reply: m });
   draft.focus();
 }
+function openThread(m) {
+  close();
+  openRoom(room, { thread: m.id, back: view.back });
+}
 function tools(m) {
   const nodes = [
     ...(can(4) ? [emojis((emoji) => react(m, emoji))] : []),
-    ...(can(1)
-      ? [
-          row("回复", "reply", () => {
-            close();
-            replyTo(m);
-          }),
-        ]
-      : []),
-    row("展开讨论串", "chat", () => {
-      close();
-      openRoom(room, { thread: m.id, back: view.back });
-    }),
+    ...(can(1) ? [row("回复", "reply", () => replyTo(m))] : []),
+    row("展开讨论串", "chat", () => openThread(m)),
     row(m.saved ? "取消收藏" : "收藏", "saved", () => change("set_bookmark", m, { active: !m.saved })),
   ];
   if (room.kind && server()?.permissions & 32)
@@ -1124,12 +1095,7 @@ function message(m, people) {
     id: m.sender,
     name: m.name,
   };
-  const head = el(
-    "div",
-    "author",
-    el("strong", "", m.name),
-    el("time", "", clock(m.time) + (m.edited_at ? " · 已编辑" : "")),
-  );
+  const head = author(m, clock(m.time) + (m.edited_at ? " · 已编辑" : ""));
   if (m.saved) head.append(icon("saved", 14));
   if (m.pinned) head.append(icon("pinned", 14));
   const content = el("div", "stretch", head);
@@ -1164,15 +1130,7 @@ function message(m, people) {
       ),
     );
   if (m.reply_count && !view.thread)
-    content.append(
-      btn(
-        "展开讨论串",
-        "chat",
-        () => openRoom(room, { thread: m.id, back: view.back }),
-        "thread",
-        m.reply_count + " 条回复",
-      ),
-    );
+    content.append(btn("展开讨论串", "chat", () => openThread(m), "thread", m.reply_count + " 条回复"));
   return el(
     "article",
     view.around === m.id ? "focus" : "",
@@ -1196,12 +1154,7 @@ function historyItems(items) {
     const intro = el(
       "div",
       "intro",
-      el(
-        "h2",
-        "",
-        icon(voice ? "voice" : room.kind ? "hash" : "chat", 25),
-        el("span", "truncate", room.name),
-      ),
+      el("h2", "", icon(roomIcon(room), 25), el("span", "truncate", room.name)),
       el(
         "p",
         "",
@@ -1271,17 +1224,10 @@ async function refreshFeed(first = false) {
   if (room) renderHistory(data.items);
   else feed.replaceChildren(...inboxItems(data));
   if (entering) {
-    animate(feed, [
-      { transform: "translateY(10px)", opacity: 0.25 },
-      { transform: "none", opacity: 1 },
-    ]);
+    fadeIn(feed, "translateY(10px)", 0.25);
   } else if (room && (first || bottom) && data.items.at(-1)?.id > latest) {
     const newest = feed.querySelector("article:last-child");
-    if (newest)
-      animate(newest, [
-        { opacity: 0.3, transform: "translateY(12px)" },
-        { opacity: 1, transform: "none" },
-      ]);
+    if (newest) fadeIn(newest, "translateY(12px)", 0.3);
   }
   lastPage = signature;
   latest = room ? data.items.at(-1)?.id || 0 : 0;
@@ -1448,10 +1394,7 @@ wire("smile", "smile", () =>
 );
 $("send").append(icon("send", 18));
 $("home").onclick = () => {
-  serverId = 0;
-  members = [];
-  channels = [];
-  navVersion++;
+  clearServer();
   openInbox();
 };
 $("shade").onclick = () => drawer(false);

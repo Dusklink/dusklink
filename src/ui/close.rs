@@ -84,7 +84,7 @@ pub(super) fn settings_button(settings: &Entity<CloseSettings>) -> Stateful<Div>
     quiet_button("settings")
         .size(px(36.))
         .child(icon("settings", 19., SOFT))
-        .tooltip(|w, cx| component::tooltip::Tooltip::new("设置").build(w, cx))
+        .tooltip(tip("设置"))
         .on_click(move |_, win, cx| {
             let panel = settings.clone();
             win.open_dialog(cx, move |dialog, _, _| {
@@ -103,7 +103,7 @@ pub(super) fn settings_button(settings: &Entity<CloseSettings>) -> Stateful<Div>
 
 impl Render for CloseSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut options = col().gap(px(10.));
+        let mut options = spaced_col(10.);
         for (action, label, description) in [
             (Ask, "每次询问", "关闭时选择最小化或直接退出。"),
             (Tray, MINIMIZE, "通话和屏幕共享继续运行。点击应用图标恢复。"),
@@ -118,9 +118,7 @@ impl Render for CloseSettings {
                     .py(px(13.))
                     .bg(rgb(if active { SELECTED } else { PANEL }))
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
+                        fill_col()
                             .gap(px(4.))
                             .child(bold(label, 15., WHITE))
                             .child(text(description, 13., LIGHT)),
@@ -182,8 +180,7 @@ fn prompt_button(id: &'static str, label: &'static str, color: u32, cx: &App) ->
 
 impl Render for ClosePrompt {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        col()
-            .gap(px(16.))
+        spaced_col(16.)
             .child(text(
                 if cfg!(target_os = "macos") {"最小化后，通话、麦克风和屏幕共享会继续运行。点击程序坞图标恢复窗口。"} else {"最小化到托盘后，通话、麦克风和屏幕共享会继续运行。点击右下角的 Dusklink 图标可恢复窗口，右键可退出。"},
                 14.,

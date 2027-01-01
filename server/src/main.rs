@@ -13,6 +13,7 @@ fn main() -> io::Result<()> {
     let (mut cert, mut key) = (None, None);
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(io::ErrorKind::InvalidInput);
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
@@ -24,29 +25,19 @@ fn main() -> io::Result<()> {
                 println!("dusklink-server {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
-            "--backup-to" if backup.is_none() => {
-                backup = Some(PathBuf::from(
-                    args.next().ok_or(io::ErrorKind::InvalidInput)?,
-                ));
-            }
+            "--backup-to" if backup.is_none() => backup = Some(PathBuf::from(value()?)),
             "--no-register" => registration = false,
-            "--web" => web = Some(args.next().ok_or(io::ErrorKind::InvalidInput)?),
-            "--web-origin" => origin = Some(args.next().ok_or(io::ErrorKind::InvalidInput)?),
-            "--web-relay" => relay = Some(args.next().ok_or(io::ErrorKind::InvalidInput)?),
+            "--web" => web = Some(value()?),
+            "--web-origin" => origin = Some(value()?),
+            "--web-relay" => relay = Some(value()?),
             "--web-ice" => {
-                args.next().ok_or(io::ErrorKind::InvalidInput)?;
+                value()?;
                 eprintln!(
                     "--web-ice is ignored. Calls now use the built-in relay. Use --web-relay HOST:PORT to specify its public address."
                 );
             }
-            "--tls-cert" | "--tls-key" => {
-                let value = PathBuf::from(args.next().ok_or(io::ErrorKind::InvalidInput)?);
-                if arg == "--tls-cert" {
-                    cert = Some(value);
-                } else {
-                    key = Some(value);
-                }
-            }
+            "--tls-cert" => cert = Some(PathBuf::from(value()?)),
+            "--tls-key" => key = Some(PathBuf::from(value()?)),
             "--db" => {
                 db = Some(PathBuf::from(args.next().ok_or(io::Error::new(
                     io::ErrorKind::InvalidInput,

@@ -1,7 +1,7 @@
 // All operations run against the community captured when the dialog opened.
 // Server-side role checks remain authoritative if membership changes mid-edit.
 export function community({
-  el, row, action, textBtn, api, modal, close, notice, refreshNav, openServer, personAction, reset,
+  el, row, action, textBtn, submitForm, api, modal, close, notice, refreshNav, openServer, personAction, reset,
 }) {
   const permissions = [
     "发言和编辑",
@@ -41,23 +41,38 @@ export function community({
       ),
     );
   }
-  function voicePermissions(disabled = 0) {
-    const checks = ["变音工坊", "屏幕共享", "共享系统声音"].map((title, i) => {
+  function deleteButton(title, desc, op, params) {
+    return textBtn(title, () => confirm(title, desc, op, params), "danger");
+  }
+  function field(label, options = {}) {
+    const input = el("input");
+    input.setAttribute("aria-label", label);
+    return Object.assign(input, { required: true, placeholder: label }, options);
+  }
+  // Group bits grant permissions. Voice restriction bits disable them.
+  function permissionList(labels, mask, restricted = false) {
+    const node = el("div", "permissions");
+    const boxes = labels.map((title, i) => {
       const input = el("input");
       input.type = "checkbox";
-      input.checked = !(disabled & (1 << i));
-      return el("label", "", input, title);
+      input.checked = !!(mask & (1 << i)) !== restricted;
+      node.append(el("label", "", input, title));
+      return input;
     });
-    const [, screen, system] = checks.map((label) => label.firstChild);
+    const value = () => boxes.reduce((n, box, i) => box.checked !== restricted ? n | (1 << i) : n, 0);
+    return { node, boxes, value };
+  }
+  function voicePermissions(disabled = 0) {
+    const { node, boxes, value } = permissionList(["变音工坊", "屏幕共享", "共享系统声音"], disabled, true);
+    const [, screen, system] = boxes;
     screen.onchange = () => {
       system.disabled = !screen.checked;
       system.indeterminate = !screen.checked;
     };
     screen.onchange();
     return {
-      node: el("div", "", el("p", "", "通话权限 · 勾选允许全频道使用的功能，保存后对当前通话生效。"),
-        el("div", "permissions", ...checks)),
-      value: () => checks.reduce((mask, label, i) => label.firstChild.checked ? mask : mask | (1 << i), 0),
+      node: el("div", "", el("p", "", "通话权限 · 勾选允许全频道使用的功能，保存后对当前通话生效。"), node),
+      value,
     };
   }
   function editForm(op, s, channel) {
@@ -69,17 +84,12 @@ export function community({
     }[op];
     const creating = op === "create_server",
       rotating = op === "rotate_invite",
-      name = el("input"),
-      code = el("input"),
-      submit = el("button", "primary", creating ? title : rotating ? "确认更换邀请码" : "保存修改"),
+      name = field(channel ? "频道名称" : "社区名称", { value: channel?.name ?? s?.name ?? "" }),
+      code = field("自定义邀请码", { required: false, autocomplete: "off", spellcheck: false }),
       form = el("form");
     if (rotating) {
       form.append(el("p", "", "更换后，旧邀请码和网页邀请链接将立即失效。"));
     } else {
-      name.placeholder = channel ? "频道名称" : "社区名称";
-      name.setAttribute("aria-label", name.placeholder);
-      name.value = channel?.name ?? s?.name ?? "";
-      name.required = true;
       if (!creating) form.append(el("p", "", name.placeholder + " · 最长 48 字"));
       form.append(name);
     }
@@ -87,9 +97,6 @@ export function community({
       const keep = op === "edit_server";
       if (keep) form.append(el("p", "", "当前邀请码：" + s.invite));
       code.placeholder = keep ? "新邀请码（留空保留原码）" : "自定义邀请码（留空自动生成）";
-      code.setAttribute("aria-label", "自定义邀请码");
-      code.autocomplete = "off";
-      code.spellcheck = false;
       form.append(
         code,
         el(
@@ -103,91 +110,48 @@ export function community({
     const original = channel?.voice_restrictions;
     const rules = channel?.kind === "voice" && voicePermissions(original);
     if (rules) form.append(rules.node);
-    form.append(submit);
-    form.onsubmit = action(async (e) => {
-      e.preventDefault();
-      submit.disabled = true;
-      try {
-        const params = {};
-        if (s) params.server = s.id;
-        if (channel) params.channel = channel.id;
-        if (rules && rules.value() !== original) params.voice_restrictions = rules.value();
-        if (!rotating) params.name = name.value.trim();
-        if (code.value.trim()) params.invite = code.value.trim();
-        if (creating) {
-          const { id } = await api(op, params);
-          await openServer(id);
-          if (form.isConnected) close();
-        } else await apply(op, params);
-      } finally {
-        submit.disabled = false;
-      }
+    submitForm(form, creating ? title : rotating ? "确认更换邀请码" : "保存修改", async () => {
+      const params = {};
+      if (s) params.server = s.id;
+      if (channel) params.channel = channel.id;
+      if (rules && rules.value() !== original) params.voice_restrictions = rules.value();
+      if (!rotating) params.name = name.value.trim();
+      if (code.value.trim()) params.invite = code.value.trim();
+      if (creating) {
+        const { id } = await api(op, params);
+        await openServer(id);
+        if (form.isConnected) close();
+      } else await apply(op, params);
     });
     modal(title, form);
     if (channel)
       form.after(
-        textBtn(
-          "删除频道",
-          () =>
-            confirm("删除频道", "将永久删除「" + channel.name + "」中的消息及附件。", "delete_channel", {
-              server: s.id,
-              channel: channel.id,
-            }),
-          "danger",
-        ),
+        deleteButton("删除频道", "将永久删除「" + channel.name + "」中的消息及附件。", "delete_channel", {
+          server: s.id,
+          channel: channel.id,
+        }),
       );
     (rotating ? code : name).focus();
   }
   function edit(server, g = { id: 0, name: "", permissions: 31 }) {
-    const name = el("input");
-    name.maxLength = 24;
-    name.required = true;
-    name.placeholder = "身份组名称";
-    name.value = g.name;
-    name.setAttribute("aria-label", "身份组名称");
-    const checks = permissions.map((title, i) => {
-      const input = el("input");
-      input.type = "checkbox";
-      input.checked = !!(g.permissions & (1 << i));
-      return el("label", "", input, title);
-    });
-    const box = (i) => checks[i].firstChild;
-    for (const [parent, dependent] of [
-      [0, 1],
-      [4, 8],
-    ]) {
-      box(parent).onchange = () => {
-        if (!box(parent).checked) box(dependent).checked = false;
+    const name = field("身份组名称", { maxLength: 24, value: g.name });
+    const { node, boxes, value } = permissionList(permissions, g.permissions);
+    for (const [parent, dependent] of [[boxes[0], boxes[1]], [boxes[4], boxes[8]]]) {
+      parent.onchange = () => {
+        if (!parent.checked) dependent.checked = false;
       };
-      box(dependent).onchange = () => {
-        if (box(dependent).checked) box(parent).checked = true;
+      dependent.onchange = () => {
+        if (dependent.checked) parent.checked = true;
       };
     }
-    const save = el("button", "primary", "保存身份组");
-    const form = el("form", "", name, el("div", "permissions", ...checks), save);
-    form.onsubmit = action(async (e) => {
-      e.preventDefault();
-      save.disabled = true;
-      try {
-        await apply("save_group", {
-          server,
-          id: g.id,
-          name: name.value,
-          permissions: checks.reduce((n, _, i) => (box(i).checked ? n | (1 << i) : n), 0),
-        });
-      } finally {
-        save.disabled = false;
-      }
-    });
+    const form = el("form", "", name, node);
+    submitForm(form, "保存身份组", () =>
+      apply("save_group", { server, id: g.id, name: name.value, permissions: value() }),
+    );
     modal(g.id ? "编辑身份组" : "创建身份组", form);
     if (g.id)
       form.after(
-        textBtn(
-          "删除身份组",
-          () =>
-            confirm("删除身份组", g.name + " 的成员将恢复普通权限。", "delete_group", { server, id: g.id }),
-          "danger",
-        ),
+        deleteButton("删除身份组", g.name + " 的成员将恢复普通权限。", "delete_group", { server, id: g.id }),
       );
     name.focus();
   }
@@ -280,30 +244,15 @@ export function community({
     });
   }
   function changePassword() {
-    function field(label, autocomplete) {
-      const input = el("input");
-      input.type = "password";
-      input.required = true;
-      input.placeholder = label;
-      input.setAttribute("aria-label", label);
-      input.autocomplete = autocomplete;
-      return input;
-    }
-    const current = field("当前密码", "current-password");
-    const next = field("新密码（8 到 128 个字符）", "new-password");
-    const repeat = field("再次输入新密码", "new-password");
-    const submit = el("button", "primary", "修改并重新登录");
-    const form = el("form", "", current, next, repeat, submit);
-    form.onsubmit = action(async (event) => {
-      event.preventDefault();
+    const password = (label, autocomplete = "new-password") => field(label, { type: "password", autocomplete });
+    const current = password("当前密码", "current-password");
+    const next = password("新密码（8 到 128 个字符）");
+    const repeat = password("再次输入新密码");
+    const form = el("form", "", current, next, repeat);
+    submitForm(form, "修改并重新登录", async () => {
       if (next.value !== repeat.value) throw Error("两次输入的新密码不一致");
-      submit.disabled = true;
-      try {
-        await api("change_password", { password: current.value, new_password: next.value });
-        reset();
-      } finally {
-        submit.disabled = false;
-      }
+      await api("change_password", { password: current.value, new_password: next.value });
+      reset();
     });
     modal("修改密码", el("p", "", "修改后所有登录将失效，当前通话和草稿也会清除。"), form);
     current.focus();
